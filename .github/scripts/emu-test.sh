@@ -51,10 +51,10 @@ adb install -r -g GS1300-Home.apk || { echo "::error::Install failed"; exit 1; }
 adb shell appops set $PKG REQUEST_INSTALL_PACKAGES allow
 adb logcat -c
 
-adb shell am start -W -n $PKG/.MainActivity
-sleep 1
+adb shell am start -n $PKG/.MainActivity
+sleep 2
 shot 00_splash
-sleep 7
+sleep 8
 shot 01_home
 alive "after start"
 
@@ -97,12 +97,20 @@ adb shell pm list features | grep -i freeform > "$OUT/features.txt"; adb logcat 
 grep -i "deskclock" "$OUT/activities.txt" | grep -i -o "windowingMode=[a-z]*\|mode=[a-z]*\|bounds=[^ ]*" | head -10 > "$OUT/box_window.txt"
 cat "$OUT/box_window.txt"
 
-# Waze frame (double-tap big Waze box), using Clock as a stand-in for Waze
-adb shell am start -n $PKG/.MainActivity --es frame_test_pkg com.google.android.deskclock
+# Waze frame (double-tap big Waze box), using Calendar as a stand-in for Waze
+# A) app not running yet
+adb shell am start -n $PKG/.MainActivity --es frame_test_pkg com.google.android.calendar
 sleep 15
-shot 10_frame
+shot 10_frame_fresh
 adb shell input tap 150 31; sleep 5
 shot 11_frame_exit
+# B) app was opened full screen first (single tap), then framed
+adb shell monkey -p com.google.android.calendar -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 6
+shot 12_calendar_fullscreen
+adb shell input keyevent KEYCODE_HOME; sleep 3
+adb shell am start -n $PKG/.MainActivity --es frame_test_pkg com.google.android.calendar
+sleep 12
+shot 13_frame_after_fullscreen
 adb shell dumpsys activity activities | grep -E "Task\{" | head -6 > "$OUT/tasks_after_frame.txt"
 cat "$OUT/tasks_after_frame.txt"
 
