@@ -73,13 +73,20 @@ alive "after youtube tap"
 adb shell input keyevent KEYCODE_HOME; sleep 3
 shot 06_home_again
 
-# Waze-in-the-box mechanism, using Chrome as a stand-in for Waze
+# Waze-in-the-box mechanism, with our app set as the real Home screen (like on the bike)
+adb shell cmd package set-home-activity $PKG/.MainActivity
+adb shell input keyevent KEYCODE_HOME; sleep 4
 adb shell am start -n $PKG/.MainActivity --es box_test_pkg com.google.android.deskclock
 sleep 15
 shot 07_box_test
 # give focus back to our launcher (tap empty header area) and see if the system bars hide again
 adb shell input tap 450 35; sleep 4
 shot 08_box_focus_launcher
+adb shell dumpsys activity activities | grep -E "Task\{" | head -8 > "$OUT/tasks_after_tap.txt"
+adb shell input tap 800 150; sleep 4
+shot 09_tap_speedo
+adb shell dumpsys activity activities | grep -E "Task\{" | head -8 >> "$OUT/tasks_after_tap.txt"
+cat "$OUT/tasks_after_tap.txt"
 adb shell dumpsys window | grep -i -E "mCurrentFocus|mFocusedApp" > "$OUT/focus.txt"
 adb shell dumpsys window | grep -i -A2 -E "InsetsPolicy|forceShow|mForceShowSystemBars" | head -30 >> "$OUT/focus.txt"
 cat "$OUT/focus.txt"
