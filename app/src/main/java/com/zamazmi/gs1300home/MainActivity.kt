@@ -70,6 +70,8 @@ class MainActivity : Activity(), LocationListener {
         const val PILL = 0xFF1B2129.toInt()
         const val PILL_LINE = 0xFF2A323D.toInt()
         const val BMW_BLUE = 0xFF1C69D4.toInt()
+        var splashShown = false
+        const val PLATE = "VRH 722"
         const val M_LIGHT = 0xFF81C4FF.toInt()
         const val M_DARK = 0xFF16588E.toInt()
         const val M_RED = 0xFFE7222E.toInt()
@@ -95,6 +97,10 @@ class MainActivity : Activity(), LocationListener {
     private lateinit var grid: LinearLayout
     private lateinit var drawer: FrameLayout
     private var bigTileView: View? = null
+    private lateinit var frameView: FrameLayout
+    private lateinit var frameInner: View
+    private lateinit var splashView: View
+    private var framedIntent: Intent? = null
     private val order = mutableListOf(Tile.WAZE, Tile.SPEEDO, Tile.CARDO, Tile.YOUTUBE)
 
     // Live views, rebuilt each time the tiles are drawn
@@ -148,6 +154,12 @@ class MainActivity : Activity(), LocationListener {
         askPermissions()
         setupBluetoothProfiles()
         renderTiles()
+        if (!splashShown) {
+            splashShown = true
+            handler.postDelayed({ hideSplash() }, 2500)
+        } else {
+            splashView.visibility = View.GONE
+        }
     }
 
     override fun onStart() {
@@ -177,7 +189,8 @@ class MainActivity : Activity(), LocationListener {
     @Deprecated("Launcher: back does nothing")
     override fun onBackPressed() {
         // Home screen: stay here, but close the app list if it is open
-        if (::drawer.isInitialized && drawer.visibility == View.VISIBLE) hideDrawer()
+        if (::frameView.isInitialized && frameView.visibility == View.VISIBLE) exitFrame()
+        else if (::drawer.isInitialized && drawer.visibility == View.VISIBLE) hideDrawer()
     }
 
     override fun onDestroy() {
@@ -260,9 +273,13 @@ class MainActivity : Activity(), LocationListener {
             visibility = View.GONE
             isClickable = true
         }
+        frameView = buildFrame()
+        splashView = buildSplash()
         return FrameLayout(this).apply {
             addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
             addView(drawer, FrameLayout.LayoutParams(MATCH, MATCH))
+            addView(frameView, FrameLayout.LayoutParams(MATCH, MATCH))
+            addView(splashView, FrameLayout.LayoutParams(MATCH, MATCH))
         }
     }
 
@@ -408,7 +425,10 @@ class MainActivity : Activity(), LocationListener {
         val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean { openTile(t); return true }
-            override fun onDoubleTap(e: MotionEvent): Boolean { makeBig(t); return true }
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (t == Tile.WAZE && order[0] == Tile.WAZE) openWazeFramed() else makeBig(t)
+                return true
+            }
         })
         card.setOnTouchListener { _, ev -> detector.onTouchEvent(ev) }
         return card
@@ -521,6 +541,138 @@ class MainActivity : Activity(), LocationListener {
         }
     }
 
+    // ---------------------------------------------------------------- splash & Waze frame
+
+    private fun darkGlow(): GradientDrawable = GradientDrawable().apply {
+        gradientType = GradientDrawable.RADIAL_GRADIENT
+        colors = intArrayOf(0xFF1A2230.toInt(), 0xFF0B0D10.toInt(), 0xFF050608.toInt())
+        gradientRadius = 700f * scale
+        setGradientCenter(0.5f, 0.45f)
+    }
+
+    private fun poweredBy(size: Float): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER
+        addView(text("Powered by ", size, 0xFF7D8794.toInt()).apply { letterSpacing = 0.07f })
+        addView(text("getfmtech", size, 0xFFC9D1DA.toInt(), true).apply { letterSpacing = 0.07f })
+    }
+
+    private fun image(res: Int): ImageView = ImageView(this).apply {
+        setImageResource(res)
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        adjustViewBounds = true
+    }
+
+    /** Start-up screen: big M logo, BMW MOTORRAD, Powered by getfmtech. */
+    private fun buildSplash(): View = FrameLayout(this).apply {
+        background = darkGlow()
+        isClickable = true
+        setOnClickListener { hideSplash() }
+        val col = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(image(R.drawable.logo_m), LinearLayout.LayoutParams(WRAP, px(170f)))
+            addView(image(R.drawable.wordmark_bmw_motorrad),
+                LinearLayout.LayoutParams(WRAP, px(44f)).apply { topMargin = px(30f) })
+        }
+        addView(col, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+        addView(poweredBy(15f), FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { bottomMargin = px(34f) })
+    }
+
+    private fun hideSplash() {
+        if (splashView.visibility != View.VISIBLE) return
+        splashView.animate().alpha(0f).setDuration(400).withEndAction { splashView.visibility = View.GONE }.start()
+    }
+
+    /** Frame shown around Waze: BMW header, M stripes, plate number, Powered by getfmtech. */
+    private fun buildFrame(): FrameLayout = FrameLayout(this).apply {
+        background = darkGlow()
+        visibility = View.GONE
+        isClickable = true
+
+        addView(StripesView(this@MainActivity, px(6f).toFloat()),
+            FrameLayout.LayoutParams(px(300f), px(52f), Gravity.TOP or Gravity.END).apply { rightMargin = -px(20f) })
+        addView(StripesView(this@MainActivity, px(5f).toFloat()),
+            FrameLayout.LayoutParams(px(190f), px(42f), Gravity.BOTTOM or Gravity.START).apply { leftMargin = -px(28f) })
+
+        val header = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(image(R.drawable.logo_bmw), lp(px(42f), px(42f)))
+            addView(text("BMW MOTORRAD", 24f, TEXT, true).apply { letterSpacing = 0.06f },
+                lp(WRAP, WRAP).apply { leftMargin = px(16f) })
+            addView(View(this@MainActivity).apply { setBackgroundColor(0xFF2E3642.toInt()) },
+                lp(px(2f), px(30f)).apply { leftMargin = px(16f) })
+            addView(image(R.drawable.logo_m), lp(WRAP, px(30f)).apply { leftMargin = px(16f) })
+            isClickable = true
+            setOnClickListener { exitFrame() }
+        }
+        addView(header, FrameLayout.LayoutParams(WRAP, px(62f), Gravity.TOP or Gravity.START).apply { leftMargin = px(26f) })
+
+        frameInner = FrameLayout(this@MainActivity).apply {
+            background = rounded(CARD, 20f, BMW_BLUE, 2f)
+            addView(text("Starting Waze...", 18f, MUTED), FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+        }
+        addView(frameInner, FrameLayout.LayoutParams(MATCH, MATCH).apply {
+            leftMargin = px(16f); topMargin = px(62f); rightMargin = px(16f); bottomMargin = px(42f)
+        })
+
+        addView(poweredBy(15.7f), FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { bottomMargin = px(11f) })
+
+        val plate = text(PLATE, 16f, Color.WHITE, true).apply {
+            letterSpacing = 0.15f
+            gravity = Gravity.CENTER
+            background = rounded(Color.BLACK, 5f, 0xFFC9D1DA.toInt(), 1.5f)
+            setPadding(px(12f), 0, px(12f), 0)
+        }
+        addView(plate, FrameLayout.LayoutParams(WRAP, px(26f), Gravity.BOTTOM or Gravity.END).apply {
+            rightMargin = px(26f); bottomMargin = px(8f)
+        })
+    }
+
+    private fun openWazeFramed() {
+        val launch = packageManager.getLaunchIntentForPackage(PKG_WAZE)
+        if (launch == null) { openTile(Tile.WAZE); return }
+        enterFrame(launch)
+    }
+
+    /** Shows the frame, then opens the app as a window that fits exactly inside it. */
+    private fun enterFrame(launch: Intent) {
+        if (!freeformOn()) {
+            toast("Turn on 'Enable freeform windows' in Developer options to use the frame")
+            safeStart(launch)
+            return
+        }
+        framedIntent = launch
+        frameView.visibility = View.VISIBLE
+        frameInner.post {
+            val loc = IntArray(2)
+            frameInner.getLocationOnScreen(loc)
+            val r = Rect(loc[0], loc[1], loc[0] + frameInner.width, loc[1] + frameInner.height)
+            if (!launchInRect(Intent(launch), r)) {
+                frameView.visibility = View.GONE
+                safeStart(launch)
+            }
+        }
+    }
+
+    /** Leaves the frame: the app goes back to a normal full-screen window behind the home screen. */
+    private fun exitFrame() {
+        frameView.visibility = View.GONE
+        val launch = framedIntent ?: return
+        framedIntent = null
+        try {
+            val opts = ActivityOptions.makeBasic()
+            ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
+                .invoke(opts, 1) // fullscreen
+            startActivity(Intent(launch).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), opts.toBundle())
+        } catch (_: Throwable) {
+        }
+        handler.postDelayed({
+            safeStart(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(packageName))
+        }, 400)
+    }
+
     // ---------------------------------------------------------------- actions
 
     private fun loadOrder() {
@@ -545,7 +697,7 @@ class MainActivity : Activity(), LocationListener {
         when (t) {
             Tile.WAZE -> {
                 val launch = packageManager.getLaunchIntentForPackage(PKG_WAZE)
-                if (launch != null) startInBox(launch)
+                if (launch != null) safeStart(launch)
                 else launchOrInstall(PKG_WAZE, "market://details?id=$PKG_WAZE",
                     "https://play.google.com/store/apps/details?id=$PKG_WAZE")
             }
@@ -699,7 +851,10 @@ class MainActivity : Activity(), LocationListener {
         if (!freeformOn()) return false
         val loc = IntArray(2)
         box.getLocationOnScreen(loc)
-        val r = Rect(loc[0], loc[1], loc[0] + box.width, loc[1] + box.height)
+        return launchInRect(i, Rect(loc[0], loc[1], loc[0] + box.width, loc[1] + box.height))
+    }
+
+    private fun launchInRect(i: Intent, r: Rect): Boolean {
         return try {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
             val opts = ActivityOptions.makeBasic().setLaunchBounds(r)
@@ -719,6 +874,13 @@ class MainActivity : Activity(), LocationListener {
 
     /** Test hook used by the emulator test: opens a given app in the big box. */
     private fun handleBoxTest(intent: Intent?) {
+        intent?.getStringExtra("frame_test_pkg")?.let { pkg ->
+            intent.removeExtra("frame_test_pkg")
+            handler.postDelayed({
+                splashView.visibility = View.GONE
+                packageManager.getLaunchIntentForPackage(pkg)?.let { enterFrame(it) }
+            }, 3000)
+        }
         val pkg = intent?.getStringExtra("box_test_pkg") ?: return
         intent.removeExtra("box_test_pkg")
         handler.postDelayed({

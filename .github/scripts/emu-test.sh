@@ -52,7 +52,9 @@ adb shell appops set $PKG REQUEST_INSTALL_PACKAGES allow
 adb logcat -c
 
 adb shell am start -W -n $PKG/.MainActivity
-sleep 8
+sleep 1
+shot 00_splash
+sleep 7
 shot 01_home
 alive "after start"
 
@@ -94,6 +96,15 @@ adb shell dumpsys activity activities > "$OUT/activities.txt"
 adb shell pm list features | grep -i freeform > "$OUT/features.txt"; adb logcat -d -s GS1300Box > "$OUT/boxlog.txt"; cat "$OUT/features.txt" "$OUT/boxlog.txt"
 grep -i "deskclock" "$OUT/activities.txt" | grep -i -o "windowingMode=[a-z]*\|mode=[a-z]*\|bounds=[^ ]*" | head -10 > "$OUT/box_window.txt"
 cat "$OUT/box_window.txt"
+
+# Waze frame (double-tap big Waze box), using Clock as a stand-in for Waze
+adb shell am start -n $PKG/.MainActivity --es frame_test_pkg com.google.android.deskclock
+sleep 15
+shot 10_frame
+adb shell input tap 150 31; sleep 5
+shot 11_frame_exit
+adb shell dumpsys activity activities | grep -E "Task\{" | head -6 > "$OUT/tasks_after_frame.txt"
+cat "$OUT/tasks_after_frame.txt"
 
 adb logcat -d -b crash > "$OUT/crash.txt"
 adb logcat -d -s AndroidRuntime:E > "$OUT/runtime.txt"
