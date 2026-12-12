@@ -158,6 +158,7 @@ class MainActivity : Activity(), LocationListener {
     override fun onResume() {
         super.onResume()
         hideStatusBar()
+        handleBoxTest(intent)
         renderTiles() // picks up apps installed while we were away
     }
 
@@ -656,6 +657,7 @@ class MainActivity : Activity(), LocationListener {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        handleBoxTest(intent)
         if (intent.action != ACTION_INSTALL_DONE) return
         when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -999)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
@@ -680,20 +682,40 @@ class MainActivity : Activity(), LocationListener {
 
     /** Opens Waze inside the big box (like a CarPlay dashboard) when Waze is the big tile. */
     private fun startInBox(i: Intent) {
-        val box = bigTileView
-        if (order[0] == Tile.WAZE && box != null && freeformOn()) {
-            val loc = IntArray(2)
-            box.getLocationOnScreen(loc)
-            val r = Rect(loc[0], loc[1], loc[0] + box.width, loc[1] + box.height)
-            try {
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                val opts = ActivityOptions.makeBasic().setLaunchBounds(r)
-                startActivity(i, opts.toBundle())
-                return
-            } catch (_: Exception) {
-            }
-        }
+        if (order[0] == Tile.WAZE && launchInBox(i)) return
         safeStart(i)
+    }
+
+    /** Launches an app as a freeform window sized exactly to the big box. */
+    private fun launchInBox(i: Intent): Boolean {
+        val box = bigTileView ?: return false
+        if (!freeformOn()) return false
+        val loc = IntArray(2)
+        box.getLocationOnScreen(loc)
+        val r = Rect(loc[0], loc[1], loc[0] + box.width, loc[1] + box.height)
+        return try {
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            val opts = ActivityOptions.makeBasic().setLaunchBounds(r)
+            try { // ask for a freeform window (hidden API, best effort)
+                ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
+                    .invoke(opts, 5)
+            } catch (_: Throwable) {
+            }
+            startActivity(i, opts.toBundle())
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Test hook used by the emulator test: opens a given app in the big box. */
+    private fun handleBoxTest(intent: Intent?) {
+        val pkg = intent?.getStringExtra("box_test_pkg") ?: return
+        intent.removeExtra("box_test_pkg")
+        handler.postDelayed({
+            val launch = packageManager.getLaunchIntentForPackage(pkg)
+            if (launch == null) toast("Test app not found") else if (!launchInBox(launch)) toast("Freeform not available")
+        }, 2000)
     }
 
     private fun safeStart(i: Intent): Boolean = try {

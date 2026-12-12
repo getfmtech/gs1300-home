@@ -39,6 +39,13 @@ alive() {
 adb shell wm size 1024x600
 adb shell wm density 160
 adb shell settings put global enable_freeform_support 1
+adb shell settings put global force_resizable_activities 1
+adb reboot
+adb wait-for-device
+until [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; do sleep 3; done
+sleep 10
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
 
 adb install -r -g GS1300-Home.apk || { echo "::error::Install failed"; exit 1; }
 adb shell appops set $PKG REQUEST_INSTALL_PACKAGES allow
@@ -65,6 +72,15 @@ alive "after youtube tap"
 
 adb shell input keyevent KEYCODE_HOME; sleep 3
 shot 06_home_again
+
+# Waze-in-the-box mechanism, using Chrome as a stand-in for Waze
+adb shell am start -n $PKG/.MainActivity --es box_test_pkg com.android.chrome
+sleep 15
+shot 07_box_test
+adb shell dumpsys activity activities > "$OUT/activities.txt"
+grep -n -i "chrome" "$OUT/activities.txt" | head -20
+grep -i -A3 "com.android.chrome" "$OUT/activities.txt" | grep -i -o "windowingMode=[a-z]*\|mode=[a-z]*\|bounds=[^ ]*" | head -10 > "$OUT/box_window.txt"
+cat "$OUT/box_window.txt"
 
 adb logcat -d -b crash > "$OUT/crash.txt"
 adb logcat -d -s AndroidRuntime:E > "$OUT/runtime.txt"
