@@ -293,10 +293,11 @@ class MainActivity : Activity(), LocationListener {
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(PILL, 12f, PILL_LINE, 1f)
-            setPadding(px(12f), px(6f), px(14f), px(6f))
-            addView(icon(res, TEXT, 20f))
-            addView(text(label, 15f, TEXT, true), lp(WRAP, WRAP).apply { leftMargin = px(6f) })
+            background = rounded(PILL, 10f, PILL_LINE, 1f)
+            setPadding(px(13f), 0, px(13f), 0)
+            minimumHeight = px(34f)
+            addView(icon(res, TEXT, 18f))
+            addView(text(label, 15f, TEXT), lp(WRAP, WRAP).apply { leftMargin = px(7f) })
             isClickable = true
             setOnClickListener { onTap() }
         }
@@ -380,22 +381,26 @@ class MainActivity : Activity(), LocationListener {
         netChip = chip(R.drawable.ic_wifi, "Internet")
         btChip = chip(R.drawable.ic_bt, "Bluetooth")
         gpsChip = chip(R.drawable.ic_pin, "GPS")
+        // Status chips and buttons share one boxed style (Header B)
+        val chipTaps = listOf(Settings.ACTION_WIFI_SETTINGS, Settings.ACTION_BLUETOOTH_SETTINGS,
+            Settings.ACTION_LOCATION_SOURCE_SETTINGS)
         for ((i, c) in listOf(netChip, btChip, gpsChip).withIndex()) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+                background = rounded(PILL, 10f, PILL_LINE, 1f)
+                setPadding(px(13f), 0, px(13f), 0)
+                minimumHeight = px(34f)
                 addView(c.icon)
-                addView(c.label, lp(WRAP, WRAP).apply { leftMargin = px(6f) })
+                addView(c.label, lp(WRAP, WRAP).apply { leftMargin = px(7f) })
+                isClickable = true
+                setOnClickListener { safeStart(Intent(chipTaps[i])) }
             }
-            h.addView(row, lp(WRAP, WRAP).apply { if (i > 0) leftMargin = px(22f) })
+            h.addView(row, lp(WRAP, px(34f)).apply { if (i > 0) leftMargin = px(8f) })
         }
-        h.addView(headerButton(R.drawable.ic_grid, "Apps") { showDrawer() }, lp(WRAP, WRAP).apply { leftMargin = px(22f) })
+        h.addView(headerButton(R.drawable.ic_grid, "Apps") { showDrawer() }, lp(WRAP, px(34f)).apply { leftMargin = px(14f) })
         h.addView(headerButton(R.drawable.ic_gear, "Settings") { safeStart(Intent(Settings.ACTION_SETTINGS)) },
-            lp(WRAP, WRAP).apply { leftMargin = px(10f) })
-        // Tapping the internet chip opens Wi-Fi settings (to join the iPhone hotspot)
-        (netChip.label.parent as View).setOnClickListener {
-            safeStart(Intent(Settings.ACTION_WIFI_SETTINGS))
-        }
+            lp(WRAP, px(34f)).apply { leftMargin = px(8f) })
         return h
     }
 
