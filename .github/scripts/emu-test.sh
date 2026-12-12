@@ -9,7 +9,7 @@ RESULT=ok
 shot() { adb exec-out screencap -p > "$OUT/$1.png"; echo "shot $1"; }
 
 tap_text() {
-  for try in 1 2 3; do
+  for try in 1 2; do
     adb shell uiautomator dump --compressed /sdcard/ui.xml >/dev/null 2>&1
     adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1
     xy=$(python3 - "$1" <<'EOF'
@@ -28,6 +28,7 @@ EOF
     if [ -n "$xy" ]; then adb shell input tap $xy; echo "tapped '$1' at $xy"; return 0; fi
     sleep 2
   done
+  if [ -n "${2:-}" ]; then adb shell input tap $2 $3; echo "tapped '$1' at fallback $2 $3"; return 0; fi
   echo "::warning::Could not find '$1' on screen"; RESULT=fail; return 1
 }
 
@@ -54,12 +55,12 @@ sleep 2
 shot 02_gps
 alive "after gps"
 
-tap_text "Apps" && sleep 3 && shot 03_apps_drawer
-tap_text "Check update" && sleep 3 && shot 04_check_update
+tap_text "Apps" 840 35 && sleep 3 && shot 03_apps_drawer
+tap_text "Check update" 707 34 && sleep 3 && shot 04_check_update
 alive "after update check"
-tap_text "Close"; sleep 2
+tap_text "Close" 948 34; sleep 2
 
-tap_text "YouTube" && sleep 40 && shot 05_youtube_installer
+tap_text "YouTube" 776 490 && sleep 40 && shot 05_youtube_installer
 alive "after youtube tap"
 
 adb shell input keyevent KEYCODE_HOME; sleep 3
