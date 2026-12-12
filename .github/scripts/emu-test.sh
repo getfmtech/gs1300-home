@@ -102,8 +102,13 @@ cat "$OUT/box_window.txt"
 adb shell am start -n $PKG/.MainActivity --es frame_test_pkg com.google.android.calendar
 sleep 15
 shot 10_frame_fresh
-adb shell input tap 150 31; sleep 5
+adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" > "$OUT/frame_focus.txt"
+adb shell input tap 150 40; sleep 2
+adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" >> "$OUT/frame_focus.txt"
+adb shell input tap 150 40; sleep 5
 shot 11_frame_exit
+adb logcat -d -s GS1300Box >> "$OUT/frame_focus.txt"
+cat "$OUT/frame_focus.txt"
 # B) app was opened full screen first (single tap), then framed
 adb shell monkey -p com.google.android.calendar -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 6
 shot 12_calendar_fullscreen

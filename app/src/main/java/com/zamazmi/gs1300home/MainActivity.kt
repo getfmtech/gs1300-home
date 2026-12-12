@@ -658,6 +658,7 @@ class MainActivity : Activity(), LocationListener {
 
     /** Leaves the frame: the app goes back to a normal full-screen window behind the home screen. */
     private fun exitFrame() {
+        android.util.Log.i("GS1300Box", "exitFrame called, intent=${framedIntent != null}")
         frameView.visibility = View.GONE
         val launch = framedIntent ?: return
         framedIntent = null
