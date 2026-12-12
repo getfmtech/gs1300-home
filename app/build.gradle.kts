@@ -40,3 +40,7 @@ android {
         jvmTarget = "17"
     }
 }
+
+dependencies {
+    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:+")
+}

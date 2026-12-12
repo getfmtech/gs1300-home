@@ -127,6 +127,13 @@ class MainActivity : Activity(), LocationListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 28) {
+            try {
+                org.lsposed.hiddenapibypass.HiddenApiBypass.addHiddenApiExemptions("Landroid/app/ActivityOptions;")
+            } catch (t: Throwable) {
+                android.util.Log.w("GS1300Box", "bypass failed: $t")
+            }
+        }
         prefs = getSharedPreferences("gs1300", Context.MODE_PRIVATE)
         loadOrder()
 
