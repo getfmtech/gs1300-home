@@ -630,12 +630,15 @@ class MainActivity : Activity(), LocationListener {
     private fun hideStatusBar() {
         if (Build.VERSION.SDK_INT >= 30) {
             window.insetsController?.let {
-                it.hide(WindowInsets.Type.statusBars())
+                // Hide status bar AND the side navigation bar on our home screen.
+                // A swipe from the edge brings them back for a moment.
+                it.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
                 it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             }
         } else {
             @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         }
     }
 }
