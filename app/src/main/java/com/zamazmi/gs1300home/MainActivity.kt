@@ -93,6 +93,9 @@ class MainActivity : Activity(), LocationListener {
     }
 
     private var scale = 1f
+    private var fontRegular: Typeface = Typeface.DEFAULT
+    private var fontBold: Typeface = Typeface.DEFAULT_BOLD
+    private var fontHeavy: Typeface = Typeface.DEFAULT_BOLD
     private lateinit var prefs: SharedPreferences
     private lateinit var grid: LinearLayout
     private lateinit var drawer: FrameLayout
@@ -144,8 +147,19 @@ class MainActivity : Activity(), LocationListener {
         prefs = getSharedPreferences("gs1300", Context.MODE_PRIVATE)
         loadOrder()
 
-        val dm = resources.displayMetrics
-        scale = min(dm.widthPixels / 1024f, dm.heightPixels / 600f).coerceIn(0.5f, 3f)
+        // Size everything from the whole screen, not the area left after system bars
+        val (sw, sh) = if (Build.VERSION.SDK_INT >= 30) {
+            val b = windowManager.currentWindowMetrics.bounds
+            b.width() to b.height()
+        } else {
+            val dm = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION") windowManager.defaultDisplay.getRealMetrics(dm)
+            dm.widthPixels to dm.heightPixels
+        }
+        scale = min(sw / 1024f, sh / 600f).coerceIn(0.5f, 3f)
+        fontRegular = resources.getFont(R.font.inter_regular)
+        fontBold = resources.getFont(R.font.inter_bold)
+        fontHeavy = resources.getFont(R.font.inter_extrabold)
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // Hide floating buttons that other apps draw on top, while our home screen is showing
@@ -216,7 +230,7 @@ class MainActivity : Activity(), LocationListener {
             this.text = s
             setTextSize(TypedValue.COMPLEX_UNIT_PX, size * scale)
             setTextColor(color)
-            typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+            typeface = if (bold) fontBold else fontRegular
             includeFontPadding = false
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -608,7 +622,7 @@ class MainActivity : Activity(), LocationListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(image(R.drawable.logo_bmw), lp(px(42f), px(42f)))
-            addView(text("BMW MOTORRAD", 24f, TEXT, true).apply { letterSpacing = 0.06f },
+            addView(text("BMW MOTORRAD", 24f, TEXT, true).apply { letterSpacing = 0.06f; typeface = fontHeavy },
                 lp(WRAP, WRAP).apply { leftMargin = px(16f) })
             addView(View(this@MainActivity).apply { setBackgroundColor(0xFF2E3642.toInt()) },
                 lp(px(2f), px(30f)).apply { leftMargin = px(16f) })
