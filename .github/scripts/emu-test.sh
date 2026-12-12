@@ -40,12 +40,16 @@ adb shell wm size 1024x600
 adb shell wm density 160
 adb shell settings put global enable_freeform_support 1
 adb shell settings put global force_resizable_activities 1
+adb shell settings put secure immersive_mode_confirmations confirmed
+sleep 8
 adb reboot
 adb wait-for-device
 until [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; do sleep 3; done
 sleep 10
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
+adb shell settings get global enable_freeform_support
+adb shell settings put secure immersive_mode_confirmations confirmed
 
 adb install -r -g GS1300-Home.apk || { echo "::error::Install failed"; exit 1; }
 adb shell appops set $PKG REQUEST_INSTALL_PACKAGES allow
