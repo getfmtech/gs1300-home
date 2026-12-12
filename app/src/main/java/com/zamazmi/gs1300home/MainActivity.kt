@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityOptions
 import android.app.AlertDialog
+import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
@@ -12,6 +13,7 @@ import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -46,6 +48,11 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -78,6 +85,9 @@ class MainActivity : Activity(), LocationListener {
         const val PKG_NEWPIPE = "org.schabi.newpipe"
         const val NEWPIPE_URL = "https://github.com/TeamNewPipe/NewPipe/releases/latest"
         const val REQ_PERMS = 7
+        const val MY_REPO = "getfmtech/gs1300-home"
+        const val NEWPIPE_REPO = "TeamNewPipe/NewPipe"
+        const val ACTION_INSTALL_DONE = "com.zamazmi.gs1300home.INSTALL_DONE"
     }
 
     private var scale = 1f
@@ -238,7 +248,7 @@ class MainActivity : Activity(), LocationListener {
         root.addView(grid, lp(MATCH, 0, 1f).apply { topMargin = px(12f) })
 
         drawer = FrameLayout(this).apply {
-            setBackgroundColor(0xF20B0D10.toInt())
+            setBackgroundColor(BG)
             visibility = View.GONE
             isClickable = true
         }
@@ -272,7 +282,9 @@ class MainActivity : Activity(), LocationListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(text("All apps", 26f, TEXT, true), lp(0, WRAP, 1f))
-            addView(headerButton(R.drawable.ic_gear, "Settings") { hideDrawer(); safeStart(Intent(Settings.ACTION_SETTINGS)) })
+            addView(headerButton(R.drawable.ic_grid, "Check update") { checkForUpdate() })
+            addView(headerButton(R.drawable.ic_gear, "Settings") { hideDrawer(); safeStart(Intent(Settings.ACTION_SETTINGS)) },
+                lp(WRAP, WRAP).apply { leftMargin = px(12f) })
             addView(headerButton(R.drawable.ic_home, "Close") { hideDrawer() }, lp(WRAP, WRAP).apply { leftMargin = px(12f) })
         }
         col.addView(top)
@@ -529,7 +541,11 @@ class MainActivity : Activity(), LocationListener {
                 else launchOrInstall(PKG_WAZE, "market://details?id=$PKG_WAZE",
                     "https://play.google.com/store/apps/details?id=$PKG_WAZE")
             }
-            Tile.YOUTUBE -> launchOrInstall(PKG_NEWPIPE, NEWPIPE_URL, NEWPIPE_URL)
+            Tile.YOUTUBE -> {
+                val launch = packageManager.getLaunchIntentForPackage(PKG_NEWPIPE)
+                if (launch != null) safeStart(launch)
+                else installLatestRelease(NEWPIPE_REPO, "YouTube player (NewPipe)")
+            }
             Tile.CARDO -> safeStart(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
             Tile.SPEEDO -> Unit
         }
@@ -543,6 +559,113 @@ class MainActivity : Activity(), LocationListener {
         }
         if (!safeStart(Intent(Intent.ACTION_VIEW, Uri.parse(installUri)))) {
             safeStart(Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUri)))
+        }
+    }
+
+    // ---------------------------------------------------------------- install & update
+
+    private fun toast(msg: String) = runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+
+    private fun fetchText(url: String): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.setRequestProperty("Accept", "application/vnd.github+json")
+        c.connectTimeout = 15000
+        c.readTimeout = 15000
+        return c.inputStream.bufferedReader().use { it.readText() }
+    }
+
+    /** Latest release of a GitHub repo: (version number from tag or 0, first .apk url or null). */
+    private fun latestRelease(repo: String): Pair<Int, String?> {
+        val obj = JSONObject(fetchText("https://api.github.com/repos/$repo/releases/latest"))
+        val tag = obj.optString("tag_name")
+        val n = tag.removePrefix("build-").toIntOrNull() ?: 0
+        val assets = obj.optJSONArray("assets")
+        var apk: String? = null
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val a = assets.getJSONObject(i)
+                if (a.optString("name").endsWith(".apk")) { apk = a.optString("browser_download_url"); break }
+            }
+        }
+        return n to apk
+    }
+
+    private fun canInstall(): Boolean {
+        if (packageManager.canRequestPackageInstalls()) return true
+        toast("Allow GS1300 Home to install apps, then tap again")
+        safeStart(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+        return false
+    }
+
+    private fun checkForUpdate() {
+        if (!canInstall()) return
+        toast("Checking for update...")
+        thread {
+            try {
+                @Suppress("DEPRECATION")
+                val current = packageManager.getPackageInfo(packageName, 0).versionCode
+                val (latest, url) = latestRelease(MY_REPO)
+                if (url == null || latest <= current) toast("Already up to date (build-$current)")
+                else { toast("Downloading build-$latest..."); installApk(url) }
+            } catch (e: Exception) {
+                toast("Update check failed: ${e.message}")
+            }
+        }
+    }
+
+    private fun installLatestRelease(repo: String, label: String) {
+        if (!canInstall()) return
+        toast("Downloading $label...")
+        thread {
+            try {
+                val (_, url) = latestRelease(repo)
+                if (url == null) toast("Could not find $label download") else installApk(url)
+            } catch (e: Exception) {
+                toast("Download failed: ${e.message}")
+            }
+        }
+    }
+
+    /** Downloads an APK and hands it to Android's installer (runs on a background thread). */
+    private fun installApk(url: String) {
+        try {
+            val installer = packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+            val id = installer.createSession(params)
+            installer.openSession(id).use { session ->
+                val c = URL(url).openConnection() as HttpURLConnection
+                c.instanceFollowRedirects = true
+                c.connectTimeout = 20000
+                c.readTimeout = 60000
+                c.inputStream.use { input ->
+                    session.openWrite("app.apk", 0, -1).use { out ->
+                        input.copyTo(out)
+                        session.fsync(out)
+                    }
+                }
+                val done = Intent(this, MainActivity::class.java).setAction(ACTION_INSTALL_DONE)
+                val pending = PendingIntent.getActivity(this, id, done,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+                session.commit(pending.intentSender)
+            }
+            toast("Installing...")
+        } catch (e: Exception) {
+            toast("Install failed: ${e.message}")
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action != ACTION_INSTALL_DONE) return
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -999)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val confirm: Intent? = if (Build.VERSION.SDK_INT >= 33)
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                if (confirm != null) safeStart(confirm)
+            }
+            PackageInstaller.STATUS_SUCCESS -> { toast("Installed"); renderTiles() }
+            else -> toast("Install stopped: " + (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""))
         }
     }
 
