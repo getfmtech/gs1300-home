@@ -77,6 +77,12 @@ shot 06_home_again
 adb shell am start -n $PKG/.MainActivity --es box_test_pkg com.google.android.deskclock
 sleep 15
 shot 07_box_test
+# give focus back to our launcher (tap empty header area) and see if the system bars hide again
+adb shell input tap 450 35; sleep 4
+shot 08_box_focus_launcher
+adb shell dumpsys window | grep -i -E "mCurrentFocus|mFocusedApp" > "$OUT/focus.txt"
+adb shell dumpsys window | grep -i -A2 -E "InsetsPolicy|forceShow|mForceShowSystemBars" | head -30 >> "$OUT/focus.txt"
+cat "$OUT/focus.txt"
 adb shell dumpsys activity activities > "$OUT/activities.txt"
 adb shell pm list features | grep -i freeform > "$OUT/features.txt"; adb logcat -d -s GS1300Box > "$OUT/boxlog.txt"; cat "$OUT/features.txt" "$OUT/boxlog.txt"
 grep -i "deskclock" "$OUT/activities.txt" | grep -i -o "windowingMode=[a-z]*\|mode=[a-z]*\|bounds=[^ ]*" | head -10 > "$OUT/box_window.txt"
