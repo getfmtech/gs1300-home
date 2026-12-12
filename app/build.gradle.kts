@@ -42,5 +42,5 @@ android {
 }
 
 dependencies {
-    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:+")
+    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:4.3")
 }
