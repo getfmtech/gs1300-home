@@ -55,7 +55,7 @@ shot 02_gps
 alive "after gps"
 
 tap_text "Apps" && sleep 3 && shot 03_apps_drawer
-tap_text "Check update" && sleep 8 && shot 04_check_update
+tap_text "Check update" && sleep 3 && shot 04_check_update
 alive "after update check"
 tap_text "Close"; sleep 2
 
@@ -71,4 +71,5 @@ if grep -q "$PKG" "$OUT/crash.txt"; then echo "::error::Crash found"; cat "$OUT/
 
 echo "RESULT=$RESULT"
 echo "$RESULT" > "$OUT/result.txt"
+find "$OUT" -type f -empty -delete
 [ "$RESULT" = ok ]

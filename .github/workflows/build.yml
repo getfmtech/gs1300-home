@@ -60,6 +60,7 @@ jobs:
           name: Test screenshots ${{ github.run_number }}
           prerelease: true
           make_latest: false
+          fail_on_unmatched_files: false
           files: shots/*
 
       - name: Publish release
