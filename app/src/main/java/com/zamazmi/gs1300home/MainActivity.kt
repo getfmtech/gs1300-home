@@ -1,0 +1,641 @@
+package com.zamazmi.gs1300home
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.text.InputType
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.GestureDetector
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+class MainActivity : Activity(), LocationListener {
+
+    enum class Tile { WAZE, SPEEDO, CARDO, YOUTUBE }
+
+    companion object {
+        const val BG = 0xFF0B0D10.toInt()
+        const val CARD = 0xFF12161C.toInt()
+        const val PILL = 0xFF1B2129.toInt()
+        const val PILL_LINE = 0xFF2A323D.toInt()
+        const val BMW_BLUE = 0xFF1C69D4.toInt()
+        const val M_LIGHT = 0xFF81C4FF.toInt()
+        const val M_DARK = 0xFF16588E.toInt()
+        const val M_RED = 0xFFE7222E.toInt()
+        const val TEXT = 0xFFF3F5F7.toInt()
+        const val MUTED = 0xFF9AA4B2.toInt()
+        const val GREEN = 0xFF3DD68C.toInt()
+        const val AMBER = 0xFFF5A524.toInt()
+        const val RED = 0xFFE5484D.toInt()
+        const val WAZE_BLUE = 0xFF3BB4F2.toInt()
+        const val DARK = 0xFF0B0D10.toInt()
+
+        const val PKG_WAZE = "com.waze"
+        const val PKG_NEWPIPE = "org.schabi.newpipe"
+        const val NEWPIPE_URL = "https://github.com/TeamNewPipe/NewPipe/releases/latest"
+        const val REQ_PERMS = 7
+    }
+
+    private var scale = 1f
+    private lateinit var prefs: SharedPreferences
+    private lateinit var grid: LinearLayout
+    private val order = mutableListOf(Tile.WAZE, Tile.SPEEDO, Tile.CARDO, Tile.YOUTUBE)
+
+    // Live views, rebuilt each time the tiles are drawn
+    private val speedViews = mutableListOf<TextView>()
+    private val topSpeedViews = mutableListOf<TextView>()
+    private val cardoViews = mutableListOf<TextView>()
+
+    private class Chip(val icon: ImageView, val label: TextView)
+    private lateinit var clockView: TextView
+    private lateinit var netChip: Chip
+    private lateinit var btChip: Chip
+    private lateinit var gpsChip: Chip
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var lastFixAt = 0L
+    private var currentKmh = 0
+    private var locationOn = false
+
+    private var a2dp: BluetoothProfile? = null
+    private var headset: BluetoothProfile? = null
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            refreshStatus()
+            handler.postDelayed(this, 2000)
+        }
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = getSharedPreferences("gs1300", Context.MODE_PRIVATE)
+        loadOrder()
+
+        val dm = resources.displayMetrics
+        scale = min(dm.widthPixels / 1024f, dm.heightPixels / 600f).coerceIn(0.5f, 3f)
+
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        setContentView(buildRoot())
+        hideStatusBar()
+        askPermissions()
+        setupBluetoothProfiles()
+        renderTiles()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        startLocation()
+        handler.post(ticker)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        handler.removeCallbacks(ticker)
+        stopLocation()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        hideStatusBar()
+        renderTiles() // picks up apps installed while we were away
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideStatusBar()
+    }
+
+    @Deprecated("Launcher: back does nothing")
+    override fun onBackPressed() {
+        // Home screen: stay here
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        val adapter = btAdapter()
+        try {
+            a2dp?.let { adapter?.closeProfileProxy(BluetoothProfile.A2DP, it) }
+            headset?.let { adapter?.closeProfileProxy(BluetoothProfile.HEADSET, it) }
+        } catch (_: Exception) {
+        }
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private fun px(v: Float): Int = (v * scale).roundToInt()
+
+    private fun text(s: String, size: Float, color: Int, bold: Boolean = false): TextView =
+        TextView(this).apply {
+            this.text = s
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, size * scale)
+            setTextColor(color)
+            typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+            includeFontPadding = false
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+
+    private fun rounded(color: Int, radius: Float, stroke: Int? = null, strokeW: Float = 2f) =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius * scale
+            if (stroke != null) setStroke(max(1, px(strokeW)), stroke)
+        }
+
+    private fun icon(res: Int, tint: Int, size: Float): ImageView = ImageView(this).apply {
+        setImageResource(res)
+        imageTintList = ColorStateList.valueOf(tint)
+        layoutParams = LinearLayout.LayoutParams(px(size), px(size))
+    }
+
+    private fun iconBox(res: Int, bg: Int, fg: Int, box: Float, radius: Float, iconSize: Float): FrameLayout =
+        FrameLayout(this).apply {
+            background = rounded(bg, radius)
+            val img = ImageView(this@MainActivity).apply {
+                setImageResource(res)
+                imageTintList = ColorStateList.valueOf(fg)
+            }
+            addView(img, FrameLayout.LayoutParams(px(iconSize), px(iconSize), Gravity.CENTER))
+            layoutParams = LinearLayout.LayoutParams(px(box), px(box))
+        }
+
+    private fun lp(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
+    private val MATCH = LinearLayout.LayoutParams.MATCH_PARENT
+    private val WRAP = LinearLayout.LayoutParams.WRAP_CONTENT
+
+    private fun installed(pkg: String): Boolean =
+        packageManager.getLaunchIntentForPackage(pkg) != null
+
+    // ---------------------------------------------------------------- layout
+
+    private fun buildRoot(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(BG)
+            setPadding(px(20f), px(14f), px(20f), px(20f))
+        }
+        root.addView(buildHeader(), lp(MATCH, px(44f)))
+
+        val stripe = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (c in listOf(M_LIGHT, M_DARK, M_RED)) {
+            stripe.addView(View(this).apply { setBackgroundColor(c) }, lp(0, MATCH, 1f))
+        }
+        root.addView(stripe, lp(MATCH, px(6f)).apply { topMargin = px(12f) })
+
+        grid = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        root.addView(grid, lp(MATCH, 0, 1f).apply { topMargin = px(12f) })
+        return root
+    }
+
+    private fun buildHeader(): View {
+        val h = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.logo_m)
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        h.addView(logo, lp(WRAP, px(40f)))
+        h.addView(text("BMW Motorrad", 22f, TEXT, true), lp(WRAP, WRAP).apply { leftMargin = px(14f) })
+        clockView = text("", 20f, MUTED)
+        h.addView(clockView, lp(WRAP, WRAP).apply { leftMargin = px(24f) })
+        h.addView(View(this), lp(0, 1, 1f))
+
+        netChip = chip(R.drawable.ic_wifi, "Internet")
+        btChip = chip(R.drawable.ic_bt, "Bluetooth")
+        gpsChip = chip(R.drawable.ic_pin, "GPS")
+        for ((i, c) in listOf(netChip, btChip, gpsChip).withIndex()) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(c.icon)
+                addView(c.label, lp(WRAP, WRAP).apply { leftMargin = px(6f) })
+            }
+            h.addView(row, lp(WRAP, WRAP).apply { if (i > 0) leftMargin = px(22f) })
+        }
+        // Tapping the internet chip opens Wi-Fi settings (to join the iPhone hotspot)
+        (netChip.label.parent as View).setOnClickListener {
+            safeStart(Intent(Settings.ACTION_WIFI_SETTINGS))
+        }
+        return h
+    }
+
+    private fun chip(res: Int, label: String) = Chip(icon(res, MUTED, 18f), text(label, 15f, 0xFFC9D1DA.toInt()))
+
+    private fun renderTiles() {
+        if (!::grid.isInitialized) return
+        grid.removeAllViews()
+        speedViews.clear(); topSpeedViews.clear(); cardoViews.clear()
+
+        grid.addView(buildTile(order[0], true), lp(0, MATCH, 1.55f))
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        order.drop(1).forEachIndexed { i, t ->
+            col.addView(buildTile(t, false), lp(MATCH, 0, 1f).apply { if (i > 0) topMargin = px(14f) })
+        }
+        grid.addView(col, lp(0, MATCH, 1f).apply { leftMargin = px(16f) })
+        refreshStatus()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildTile(t: Tile, big: Boolean): View {
+        val card = LinearLayout(this).apply {
+            background = rounded(CARD, 24f, BMW_BLUE, 2f)
+            if (big) setPadding(px(28f), px(28f), px(28f), px(28f))
+            else setPadding(px(22f), px(12f), px(22f), px(12f))
+        }
+        if (t == Tile.SPEEDO) buildSpeedo(card, big) else buildApp(card, t, big)
+
+        val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean { openTile(t); return true }
+            override fun onDoubleTap(e: MotionEvent): Boolean { makeBig(t); return true }
+        })
+        card.setOnTouchListener { _, ev -> detector.onTouchEvent(ev) }
+        return card
+    }
+
+    private fun buildApp(card: LinearLayout, t: Tile, big: Boolean) {
+        val title: String
+        val res: Int
+        val bg: Int
+        val fg: Int
+        var sub: String
+        var subColor = MUTED
+        when (t) {
+            Tile.WAZE -> {
+                title = "Waze"; res = R.drawable.ic_nav; bg = WAZE_BLUE; fg = DARK
+                sub = if (big) "Tap to open" else "Navigation"
+                if (!installed(PKG_WAZE)) { sub = "Not installed: tap to install"; subColor = AMBER }
+            }
+            Tile.YOUTUBE -> {
+                title = "YouTube"; res = R.drawable.ic_play; bg = RED; fg = Color.WHITE
+                sub = "Ad-free"
+                if (!installed(PKG_NEWPIPE)) { sub = "Tap to install player"; subColor = AMBER }
+            }
+            else -> {
+                title = "Cardo"; res = R.drawable.ic_headset; bg = AMBER; fg = DARK
+                sub = "Checking..."
+            }
+        }
+
+        val titleView = text(title, if (big) 60f else 26f, TEXT, true)
+        val subView = text(sub, if (big) 18f else 15f, subColor)
+        if (t == Tile.CARDO) cardoViews.add(subView)
+
+        val words = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(titleView)
+            addView(subView, lp(WRAP, WRAP).apply { topMargin = px(if (big) 8f else 4f) })
+        }
+
+        if (big) {
+            card.orientation = LinearLayout.VERTICAL
+            val top = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(iconBox(res, bg, fg, 112f, 32f, 60f))
+                addView(words, lp(0, WRAP, 1f).apply { leftMargin = px(24f) })
+            }
+            card.addView(top, lp(MATCH, WRAP))
+            card.addView(View(this), lp(MATCH, 0, 1f))
+            if (t == Tile.WAZE) {
+                card.addView(text("Go straight to:", 15f, MUTED), lp(WRAP, WRAP))
+                val pills = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                pills.addView(pill(R.drawable.ic_home, "Home", "dest_home"))
+                pills.addView(pill(R.drawable.ic_shop, "Shop", "dest_shop"),
+                    lp(WRAP, WRAP).apply { leftMargin = px(12f) })
+                card.addView(pills, lp(WRAP, WRAP).apply { topMargin = px(10f) })
+            }
+        } else {
+            card.orientation = LinearLayout.HORIZONTAL
+            card.gravity = Gravity.CENTER_VERTICAL
+            card.addView(iconBox(res, bg, fg, 64f, 20f, 34f))
+            card.addView(words, lp(0, WRAP, 1f).apply { leftMargin = px(16f) })
+        }
+    }
+
+    private fun pill(res: Int, label: String, key: String): View {
+        val p = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(PILL, 16f, PILL_LINE, 1f)
+            setPadding(px(20f), px(14f), px(20f), px(14f))
+            addView(icon(res, BMW_BLUE, 24f))
+            addView(text(label, 20f, TEXT, true), lp(WRAP, WRAP).apply { leftMargin = px(10f) })
+            isClickable = true
+        }
+        p.setOnClickListener {
+            val dest = prefs.getString(key, "") ?: ""
+            if (dest.isBlank()) askDestination(key, label) else navigateTo(dest)
+        }
+        p.setOnLongClickListener { askDestination(key, label); true }
+        return p
+    }
+
+    private fun buildSpeedo(card: LinearLayout, big: Boolean) {
+        val speed = text("0", if (big) 200f else 72f, TEXT, true)
+        val unit = text("km/h", if (big) 28f else 18f, MUTED)
+        val top = text("", if (big) 20f else 14f, MUTED)
+        speedViews.add(speed); topSpeedViews.add(top)
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            addView(speed)
+            addView(unit, lp(WRAP, WRAP).apply { leftMargin = px(8f); bottomMargin = px(if (big) 24f else 8f) })
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(row)
+            addView(top, lp(WRAP, WRAP).apply { topMargin = px(4f) })
+        }
+        if (big) {
+            card.orientation = LinearLayout.VERTICAL
+            card.gravity = Gravity.CENTER
+            card.addView(col, lp(WRAP, WRAP))
+        } else {
+            card.orientation = LinearLayout.HORIZONTAL
+            card.gravity = Gravity.CENTER_VERTICAL
+            card.addView(col, lp(0, WRAP, 1f))
+            card.addView(icon(R.drawable.ic_gauge, GREEN, 40f))
+        }
+    }
+
+    // ---------------------------------------------------------------- actions
+
+    private fun loadOrder() {
+        val saved = prefs.getString("order", null) ?: return
+        val parsed = saved.split(",").mapNotNull { n -> Tile.values().firstOrNull { it.name == n } }
+        if (parsed.size == 4 && parsed.toSet().size == 4) {
+            order.clear(); order.addAll(parsed)
+        }
+    }
+
+    private fun makeBig(t: Tile) {
+        val i = order.indexOf(t)
+        if (i <= 0) return
+        val old = order[0]
+        order[0] = t
+        order[i] = old
+        prefs.edit().putString("order", order.joinToString(",") { it.name }).apply()
+        renderTiles()
+    }
+
+    private fun openTile(t: Tile) {
+        when (t) {
+            Tile.WAZE -> launchOrInstall(PKG_WAZE, "market://details?id=$PKG_WAZE",
+                "https://play.google.com/store/apps/details?id=$PKG_WAZE")
+            Tile.YOUTUBE -> launchOrInstall(PKG_NEWPIPE, NEWPIPE_URL, NEWPIPE_URL)
+            Tile.CARDO -> safeStart(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            Tile.SPEEDO -> Unit
+        }
+    }
+
+    private fun launchOrInstall(pkg: String, installUri: String, fallbackUri: String) {
+        val launch = packageManager.getLaunchIntentForPackage(pkg)
+        if (launch != null) {
+            safeStart(launch)
+            return
+        }
+        if (!safeStart(Intent(Intent.ACTION_VIEW, Uri.parse(installUri)))) {
+            safeStart(Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUri)))
+        }
+    }
+
+    private fun safeStart(i: Intent): Boolean = try {
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(i)
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun navigateTo(dest: String) {
+        val q = Uri.encode(dest)
+        if (!safeStart(Intent(Intent.ACTION_VIEW, Uri.parse("waze://?q=$q&navigate=yes")))) {
+            safeStart(Intent(Intent.ACTION_VIEW, Uri.parse("https://waze.com/ul?q=$q&navigate=yes")))
+        }
+    }
+
+    private fun askDestination(key: String, label: String) {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            setText(prefs.getString(key, "") ?: "")
+            hint = "Address or place name"
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Set $label")
+            .setView(input)
+            .setPositiveButton("Save & go") { _, _ ->
+                val v = input.text.toString().trim()
+                if (v.isNotEmpty()) {
+                    prefs.edit().putString(key, v).apply()
+                    navigateTo(v)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // ---------------------------------------------------------------- status
+
+    private fun refreshStatus() {
+        if (!::clockView.isInitialized) return
+        clockView.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+
+        // Internet
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = try { cm.getNetworkCapabilities(cm.activeNetwork) } catch (_: Exception) { null }
+        val online = caps != null &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        setChip(netChip, if (online) "Internet" else "No internet", if (online) GREEN else RED)
+
+        // Bluetooth
+        val adapter = btAdapter()
+        val btOn = try { adapter?.isEnabled == true } catch (_: Exception) { false }
+        setChip(btChip, if (btOn) "Bluetooth" else "Bluetooth off", if (btOn) GREEN else RED)
+
+        // GPS
+        val fresh = lastFixAt > 0 && SystemClock.elapsedRealtime() - lastFixAt < 5000
+        setChip(gpsChip, if (fresh) "GPS" else "GPS: searching", if (fresh) GREEN else AMBER)
+        if (!fresh) currentKmh = 0
+
+        // Speed
+        val speedText = if (fresh) currentKmh.toString() else "--"
+        speedViews.forEach { it.text = speedText }
+        val top = topSpeedToday()
+        topSpeedViews.forEach { it.text = "Top speed today: $top km/h" }
+
+        // Cardo
+        val dev = connectedHeadset()
+        val (label, color) = when {
+            !btOn -> "Bluetooth is off" to RED
+            dev != null -> "Connected: $dev" to GREEN
+            else -> "Not connected: tap to pair" to AMBER
+        }
+        cardoViews.forEach { it.text = label; it.setTextColor(color) }
+    }
+
+    private fun setChip(c: Chip, label: String, color: Int) {
+        c.label.text = label
+        c.icon.imageTintList = ColorStateList.valueOf(color)
+    }
+
+    private fun todayKey() = "top_" + SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+
+    private fun topSpeedToday(): Int = prefs.getInt(todayKey(), 0)
+
+    // ---------------------------------------------------------------- location
+
+    private fun hasPerm(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+
+    private fun askPermissions() {
+        val want = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 31) want.add(Manifest.permission.BLUETOOTH_CONNECT)
+        val missing = want.filter { !hasPerm(it) }
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), REQ_PERMS)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_PERMS) {
+            startLocation()
+            setupBluetoothProfiles()
+            refreshStatus()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startLocation() {
+        if (locationOn || !hasPerm(Manifest.permission.ACCESS_FINE_LOCATION)) return
+        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        try {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 500L, 0f, this, Looper.getMainLooper())
+            locationOn = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopLocation() {
+        if (!locationOn) return
+        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        try { lm.removeUpdates(this) } catch (_: Exception) {}
+        locationOn = false
+    }
+
+    override fun onLocationChanged(location: Location) {
+        lastFixAt = SystemClock.elapsedRealtime()
+        currentKmh = if (location.hasSpeed()) (location.speed * 3.6f).roundToInt() else 0
+        if (currentKmh < 2) currentKmh = 0 // ignore GPS jitter when parked
+        if (currentKmh > topSpeedToday()) prefs.edit().putInt(todayKey(), currentKmh).apply()
+        val s = currentKmh.toString()
+        speedViews.forEach { it.text = s }
+    }
+
+    override fun onProviderEnabled(provider: String) {}
+    override fun onProviderDisabled(provider: String) {}
+
+    // ---------------------------------------------------------------- bluetooth
+
+    private fun btAdapter(): BluetoothAdapter? =
+        (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+
+    private fun setupBluetoothProfiles() {
+        if (Build.VERSION.SDK_INT >= 31 && !hasPerm(Manifest.permission.BLUETOOTH_CONNECT)) return
+        val adapter = btAdapter() ?: return
+        val listener = object : BluetoothProfile.ServiceListener {
+            override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                if (profile == BluetoothProfile.A2DP) a2dp = proxy
+                if (profile == BluetoothProfile.HEADSET) headset = proxy
+                refreshStatus()
+            }
+            override fun onServiceDisconnected(profile: Int) {
+                if (profile == BluetoothProfile.A2DP) a2dp = null
+                if (profile == BluetoothProfile.HEADSET) headset = null
+            }
+        }
+        try {
+            if (a2dp == null) adapter.getProfileProxy(this, listener, BluetoothProfile.A2DP)
+            if (headset == null) adapter.getProfileProxy(this, listener, BluetoothProfile.HEADSET)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Name of the connected Bluetooth headset (Cardo first), or null. */
+    @SuppressLint("MissingPermission")
+    private fun connectedHeadset(): String? {
+        if (Build.VERSION.SDK_INT >= 31 && !hasPerm(Manifest.permission.BLUETOOTH_CONNECT)) return null
+        val devices = mutableListOf<BluetoothDevice>()
+        try {
+            a2dp?.connectedDevices?.let { devices.addAll(it) }
+            headset?.connectedDevices?.let { devices.addAll(it) }
+        } catch (_: Exception) {
+            return null
+        }
+        if (devices.isEmpty()) return null
+        val names = devices.map { d -> (try { d.name } catch (_: Exception) { null }) ?: "Headset" }
+        val keys = listOf("cardo", "packtalk", "freecom", "spirit")
+        return names.firstOrNull { n -> keys.any { n.lowercase(Locale.US).contains(it) } } ?: names.first()
+    }
+
+    // ---------------------------------------------------------------- system bars
+
+    private fun hideStatusBar() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.let {
+                it.hide(WindowInsets.Type.statusBars())
+                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        }
+    }
+}
