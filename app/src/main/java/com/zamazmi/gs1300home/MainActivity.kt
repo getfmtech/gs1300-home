@@ -699,7 +699,9 @@ class MainActivity : Activity(), LocationListener {
             try { // ask for a freeform window (hidden API, best effort)
                 ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
                     .invoke(opts, 5)
-            } catch (_: Throwable) {
+                android.util.Log.i("GS1300Box", "freeform mode requested, bounds=$r")
+            } catch (t: Throwable) {
+                android.util.Log.w("GS1300Box", "freeform request blocked: $t")
             }
             startActivity(i, opts.toBundle())
             true

@@ -74,12 +74,12 @@ adb shell input keyevent KEYCODE_HOME; sleep 3
 shot 06_home_again
 
 # Waze-in-the-box mechanism, using Chrome as a stand-in for Waze
-adb shell am start -n $PKG/.MainActivity --es box_test_pkg com.android.chrome
+adb shell am start -n $PKG/.MainActivity --es box_test_pkg com.google.android.deskclock
 sleep 15
 shot 07_box_test
 adb shell dumpsys activity activities > "$OUT/activities.txt"
-grep -n -i "chrome" "$OUT/activities.txt" | head -20
-grep -i -A3 "com.android.chrome" "$OUT/activities.txt" | grep -i -o "windowingMode=[a-z]*\|mode=[a-z]*\|bounds=[^ ]*" | head -10 > "$OUT/box_window.txt"
+adb shell pm list features | grep -i freeform > "$OUT/features.txt"; adb logcat -d -s GS1300Box > "$OUT/boxlog.txt"; cat "$OUT/features.txt" "$OUT/boxlog.txt"
+grep -i "deskclock" "$OUT/activities.txt" | grep -i -o "windowingMode=[a-z]*\|mode=[a-z]*\|bounds=[^ ]*" | head -10 > "$OUT/box_window.txt"
 cat "$OUT/box_window.txt"
 
 adb logcat -d -b crash > "$OUT/crash.txt"
