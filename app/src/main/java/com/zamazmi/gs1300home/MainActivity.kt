@@ -119,6 +119,8 @@ class MainActivity : Activity(), LocationListener {
         scale = min(dm.widthPixels / 1024f, dm.heightPixels / 600f).coerceIn(0.5f, 3f)
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Hide floating buttons that other apps draw on top, while our home screen is showing
+        if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
         setContentView(buildRoot())
         hideStatusBar()
         askPermissions()
