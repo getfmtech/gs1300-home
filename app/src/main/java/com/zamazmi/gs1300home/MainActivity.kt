@@ -117,6 +117,9 @@ class MainActivity : Activity(), LocationListener {
     private lateinit var netChip: Chip
     private lateinit var btChip: Chip
     private lateinit var gpsChip: Chip
+    private lateinit var frameNetChip: Chip
+    private lateinit var frameBtChip: Chip
+    private lateinit var frameGpsChip: Chip
 
     private val handler = Handler(Looper.getMainLooper())
     private var lastFixAt = 0L
@@ -395,11 +398,20 @@ class MainActivity : Activity(), LocationListener {
         netChip = chip(R.drawable.ic_wifi, "Internet")
         btChip = chip(R.drawable.ic_bt, "Bluetooth")
         gpsChip = chip(R.drawable.ic_pin, "GPS")
-        // Status chips and buttons share one boxed style (Header B)
+        h.addView(statusButtons(listOf(netChip, btChip, gpsChip), inFrame = false), lp(WRAP, px(34f)))
+        return h
+    }
+
+    /** Internet / Bluetooth / GPS status boxes plus Apps and Settings buttons, all one style (Header B). */
+    private fun statusButtons(chips: List<Chip>, inFrame: Boolean): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val chipTaps = listOf(Settings.ACTION_WIFI_SETTINGS, Settings.ACTION_BLUETOOTH_SETTINGS,
             Settings.ACTION_LOCATION_SOURCE_SETTINGS)
-        for ((i, c) in listOf(netChip, btChip, gpsChip).withIndex()) {
-            val row = LinearLayout(this).apply {
+        for ((i, c) in chips.withIndex()) {
+            val box = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = rounded(PILL, 10f, PILL_LINE, 1f)
@@ -410,12 +422,15 @@ class MainActivity : Activity(), LocationListener {
                 isClickable = true
                 setOnClickListener { safeStart(Intent(chipTaps[i])) }
             }
-            h.addView(row, lp(WRAP, px(34f)).apply { if (i > 0) leftMargin = px(8f) })
+            row.addView(box, lp(WRAP, px(34f)).apply { if (i > 0) leftMargin = px(8f) })
         }
-        h.addView(headerButton(R.drawable.ic_grid, "Apps") { showDrawer() }, lp(WRAP, px(34f)).apply { leftMargin = px(14f) })
-        h.addView(headerButton(R.drawable.ic_gear, "Settings") { safeStart(Intent(Settings.ACTION_SETTINGS)) },
+        row.addView(headerButton(R.drawable.ic_grid, "Apps") {
+            if (inFrame) exitFrame()
+            showDrawer()
+        }, lp(WRAP, px(34f)).apply { leftMargin = px(14f) })
+        row.addView(headerButton(R.drawable.ic_gear, "Settings") { safeStart(Intent(Settings.ACTION_SETTINGS)) },
             lp(WRAP, px(34f)).apply { leftMargin = px(8f) })
-        return h
+        return row
     }
 
     private fun chip(res: Int, label: String) = Chip(icon(res, MUTED, 18f), text(label, 15f, 0xFFC9D1DA.toInt()))
@@ -613,10 +628,15 @@ class MainActivity : Activity(), LocationListener {
         visibility = View.GONE
         isClickable = true
 
-        addView(StripesView(this@MainActivity, px(6f).toFloat()),
-            FrameLayout.LayoutParams(px(300f), px(52f), Gravity.TOP or Gravity.END).apply { rightMargin = -px(20f) })
         addView(StripesView(this@MainActivity, px(5f).toFloat()),
-            FrameLayout.LayoutParams(px(190f), px(42f), Gravity.BOTTOM or Gravity.START).apply { leftMargin = -px(28f) })
+            FrameLayout.LayoutParams(px(256f), px(42f), Gravity.BOTTOM or Gravity.START).apply { leftMargin = px(12f) })
+        frameNetChip = chip(R.drawable.ic_wifi, "Internet")
+        frameBtChip = chip(R.drawable.ic_bt, "Bluetooth")
+        frameGpsChip = chip(R.drawable.ic_pin, "GPS")
+        val buttons = statusButtons(listOf(frameNetChip, frameBtChip, frameGpsChip), inFrame = true)
+        addView(FrameLayout(this@MainActivity).apply {
+            addView(buttons, FrameLayout.LayoutParams(WRAP, px(34f), Gravity.CENTER_VERTICAL))
+        }, FrameLayout.LayoutParams(WRAP, px(62f), Gravity.TOP or Gravity.END).apply { rightMargin = px(16f) })
 
         val header = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -952,15 +972,18 @@ class MainActivity : Activity(), LocationListener {
         val online = caps != null &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        if (::frameNetChip.isInitialized) setChip(frameNetChip, if (online) "Internet" else "No internet", if (online) GREEN else RED)
         setChip(netChip, if (online) "Internet" else "No internet", if (online) GREEN else RED)
 
         // Bluetooth
         val adapter = btAdapter()
         val btOn = try { adapter?.isEnabled == true } catch (_: Exception) { false }
+        if (::frameBtChip.isInitialized) setChip(frameBtChip, if (btOn) "Bluetooth" else "Bluetooth off", if (btOn) GREEN else RED)
         setChip(btChip, if (btOn) "Bluetooth" else "Bluetooth off", if (btOn) GREEN else RED)
 
         // GPS
         val fresh = lastFixAt > 0 && SystemClock.elapsedRealtime() - lastFixAt < 5000
+        if (::frameGpsChip.isInitialized) setChip(frameGpsChip, if (fresh) "GPS" else "GPS: searching", if (fresh) GREEN else AMBER)
         setChip(gpsChip, if (fresh) "GPS" else "GPS: searching", if (fresh) GREEN else AMBER)
         if (!fresh) currentKmh = 0
 
