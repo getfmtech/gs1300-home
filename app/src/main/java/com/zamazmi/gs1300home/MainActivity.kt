@@ -3,6 +3,7 @@ package com.zamazmi.gs1300home
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityOptions
 import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -14,6 +15,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.location.Location
@@ -42,6 +44,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -80,6 +83,8 @@ class MainActivity : Activity(), LocationListener {
     private var scale = 1f
     private lateinit var prefs: SharedPreferences
     private lateinit var grid: LinearLayout
+    private lateinit var drawer: FrameLayout
+    private var bigTileView: View? = null
     private val order = mutableListOf(Tile.WAZE, Tile.SPEEDO, Tile.CARDO, Tile.YOUTUBE)
 
     // Live views, rebuilt each time the tiles are drawn
@@ -153,7 +158,8 @@ class MainActivity : Activity(), LocationListener {
 
     @Deprecated("Launcher: back does nothing")
     override fun onBackPressed() {
-        // Home screen: stay here
+        // Home screen: stay here, but close the app list if it is open
+        if (::drawer.isInitialized && drawer.visibility == View.VISIBLE) hideDrawer()
     }
 
     override fun onDestroy() {
@@ -230,7 +236,88 @@ class MainActivity : Activity(), LocationListener {
 
         grid = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         root.addView(grid, lp(MATCH, 0, 1f).apply { topMargin = px(12f) })
-        return root
+
+        drawer = FrameLayout(this).apply {
+            setBackgroundColor(0xF20B0D10.toInt())
+            visibility = View.GONE
+            isClickable = true
+        }
+        return FrameLayout(this).apply {
+            addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
+            addView(drawer, FrameLayout.LayoutParams(MATCH, MATCH))
+        }
+    }
+
+    // ---------------------------------------------------------------- app drawer
+
+    private fun headerButton(res: Int, label: String, onTap: () -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(PILL, 12f, PILL_LINE, 1f)
+            setPadding(px(12f), px(6f), px(14f), px(6f))
+            addView(icon(res, TEXT, 20f))
+            addView(text(label, 15f, TEXT, true), lp(WRAP, WRAP).apply { leftMargin = px(6f) })
+            isClickable = true
+            setOnClickListener { onTap() }
+        }
+
+    private fun showDrawer() {
+        drawer.removeAllViews()
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(28f), px(20f), px(28f), px(20f))
+        }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(text("All apps", 26f, TEXT, true), lp(0, WRAP, 1f))
+            addView(headerButton(R.drawable.ic_gear, "Settings") { hideDrawer(); safeStart(Intent(Settings.ACTION_SETTINGS)) })
+            addView(headerButton(R.drawable.ic_home, "Close") { hideDrawer() }, lp(WRAP, WRAP).apply { leftMargin = px(12f) })
+        }
+        col.addView(top)
+
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = packageManager.queryIntentActivities(launcher, 0)
+            .filter { it.activityInfo.packageName != packageName }
+            .sortedBy { it.loadLabel(packageManager).toString().lowercase(Locale.US) }
+
+        val perRow = 6
+        var row: LinearLayout? = null
+        apps.forEachIndexed { i, ri ->
+            if (i % perRow == 0) {
+                val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                row = r
+                col.addView(r, lp(MATCH, WRAP).apply { topMargin = px(18f) })
+            }
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                isClickable = true
+                val img = ImageView(this@MainActivity).apply { setImageDrawable(ri.loadIcon(packageManager)) }
+                addView(img, lp(px(64f), px(64f)))
+                addView(text(ri.loadLabel(packageManager).toString(), 14f, TEXT).apply { gravity = Gravity.CENTER },
+                    lp(MATCH, WRAP).apply { topMargin = px(6f) })
+                setOnClickListener {
+                    hideDrawer()
+                    val i2 = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setClassName(ri.activityInfo.packageName, ri.activityInfo.name)
+                    safeStart(i2)
+                }
+            }
+            row?.addView(item, lp(0, WRAP, 1f))
+        }
+        // pad the last row so items keep their size
+        val rest = (perRow - apps.size % perRow) % perRow
+        repeat(rest) { row?.addView(View(this), lp(0, 1, 1f)) }
+
+        drawer.addView(ScrollView(this).apply { addView(col) }, FrameLayout.LayoutParams(MATCH, MATCH))
+        drawer.visibility = View.VISIBLE
+    }
+
+    private fun hideDrawer() {
+        drawer.visibility = View.GONE
+        drawer.removeAllViews()
     }
 
     private fun buildHeader(): View {
@@ -261,6 +348,9 @@ class MainActivity : Activity(), LocationListener {
             }
             h.addView(row, lp(WRAP, WRAP).apply { if (i > 0) leftMargin = px(22f) })
         }
+        h.addView(headerButton(R.drawable.ic_grid, "Apps") { showDrawer() }, lp(WRAP, WRAP).apply { leftMargin = px(22f) })
+        h.addView(headerButton(R.drawable.ic_gear, "Settings") { safeStart(Intent(Settings.ACTION_SETTINGS)) },
+            lp(WRAP, WRAP).apply { leftMargin = px(10f) })
         // Tapping the internet chip opens Wi-Fi settings (to join the iPhone hotspot)
         (netChip.label.parent as View).setOnClickListener {
             safeStart(Intent(Settings.ACTION_WIFI_SETTINGS))
@@ -275,7 +365,9 @@ class MainActivity : Activity(), LocationListener {
         grid.removeAllViews()
         speedViews.clear(); topSpeedViews.clear(); cardoViews.clear()
 
-        grid.addView(buildTile(order[0], true), lp(0, MATCH, 1.55f))
+        val big = buildTile(order[0], true)
+        bigTileView = big
+        grid.addView(big, lp(0, MATCH, 1.55f))
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         order.drop(1).forEachIndexed { i, t ->
             col.addView(buildTile(t, false), lp(MATCH, 0, 1f).apply { if (i > 0) topMargin = px(14f) })
@@ -431,8 +523,12 @@ class MainActivity : Activity(), LocationListener {
 
     private fun openTile(t: Tile) {
         when (t) {
-            Tile.WAZE -> launchOrInstall(PKG_WAZE, "market://details?id=$PKG_WAZE",
-                "https://play.google.com/store/apps/details?id=$PKG_WAZE")
+            Tile.WAZE -> {
+                val launch = packageManager.getLaunchIntentForPackage(PKG_WAZE)
+                if (launch != null) startInBox(launch)
+                else launchOrInstall(PKG_WAZE, "market://details?id=$PKG_WAZE",
+                    "https://play.google.com/store/apps/details?id=$PKG_WAZE")
+            }
             Tile.YOUTUBE -> launchOrInstall(PKG_NEWPIPE, NEWPIPE_URL, NEWPIPE_URL)
             Tile.CARDO -> safeStart(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
             Tile.SPEEDO -> Unit
@@ -450,6 +546,33 @@ class MainActivity : Activity(), LocationListener {
         }
     }
 
+    /** Freeform windows switched on in Developer options? */
+    private fun freeformOn(): Boolean {
+        val feature = packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT)
+        val setting = try {
+            Settings.Global.getInt(contentResolver, "enable_freeform_support", 0) == 1
+        } catch (_: Exception) { false }
+        return feature || setting
+    }
+
+    /** Opens Waze inside the big box (like a CarPlay dashboard) when Waze is the big tile. */
+    private fun startInBox(i: Intent) {
+        val box = bigTileView
+        if (order[0] == Tile.WAZE && box != null && freeformOn()) {
+            val loc = IntArray(2)
+            box.getLocationOnScreen(loc)
+            val r = Rect(loc[0], loc[1], loc[0] + box.width, loc[1] + box.height)
+            try {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val opts = ActivityOptions.makeBasic().setLaunchBounds(r)
+                startActivity(i, opts.toBundle())
+                return
+            } catch (_: Exception) {
+            }
+        }
+        safeStart(i)
+    }
+
     private fun safeStart(i: Intent): Boolean = try {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(i)
@@ -460,7 +583,9 @@ class MainActivity : Activity(), LocationListener {
 
     private fun navigateTo(dest: String) {
         val q = Uri.encode(dest)
-        if (!safeStart(Intent(Intent.ACTION_VIEW, Uri.parse("waze://?q=$q&navigate=yes")))) {
+        val nav = Intent(Intent.ACTION_VIEW, Uri.parse("waze://?q=$q&navigate=yes"))
+        if (nav.resolveActivity(packageManager) != null) { startInBox(nav); return }
+        if (!safeStart(nav)) {
             safeStart(Intent(Intent.ACTION_VIEW, Uri.parse("https://waze.com/ul?q=$q&navigate=yes")))
         }
     }
