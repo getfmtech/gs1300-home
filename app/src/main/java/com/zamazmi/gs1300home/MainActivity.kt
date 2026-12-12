@@ -101,6 +101,7 @@ class MainActivity : Activity(), LocationListener {
     private lateinit var frameInner: View
     private lateinit var splashView: View
     private var framedIntent: Intent? = null
+    private var frameOpenedAt = 0L
     private val order = mutableListOf(Tile.WAZE, Tile.SPEEDO, Tile.CARDO, Tile.YOUTUBE)
 
     // Live views, rebuilt each time the tiles are drawn
@@ -184,6 +185,9 @@ class MainActivity : Activity(), LocationListener {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) hideStatusBar()
+        // While the framed app is on screen we never get focus; getting it back means it was closed
+        if (hasFocus && ::frameView.isInitialized && frameView.visibility == View.VISIBLE &&
+            SystemClock.elapsedRealtime() - frameOpenedAt > 3000) exitFrame()
     }
 
     @Deprecated("Launcher: back does nothing")
@@ -644,6 +648,7 @@ class MainActivity : Activity(), LocationListener {
             return
         }
         framedIntent = launch
+        frameOpenedAt = SystemClock.elapsedRealtime()
         frameView.visibility = View.VISIBLE
         frameInner.post {
             val loc = IntArray(2)
@@ -656,22 +661,11 @@ class MainActivity : Activity(), LocationListener {
         }
     }
 
-    /** Leaves the frame: the app goes back to a normal full-screen window behind the home screen. */
+    /** Leaves the frame and shows the home screen again (the framed app is closed or minimised). */
     private fun exitFrame() {
-        android.util.Log.i("GS1300Box", "exitFrame called, intent=${framedIntent != null}")
+        android.util.Log.i("GS1300Box", "exitFrame")
         frameView.visibility = View.GONE
-        val launch = framedIntent ?: return
         framedIntent = null
-        try {
-            val opts = ActivityOptions.makeBasic()
-            ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
-                .invoke(opts, 1) // fullscreen
-            startActivity(Intent(launch).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), opts.toBundle())
-        } catch (_: Throwable) {
-        }
-        handler.postDelayed({
-            safeStart(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(packageName))
-        }, 400)
     }
 
     // ---------------------------------------------------------------- actions
