@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Installs GS1300 Home on an Android 14 emulator, drives it, takes screenshots, checks for crashes.
+set -u
+PKG=com.zamazmi.gs1300home
+OUT=shots
+mkdir -p "$OUT"
+RESULT=ok
+
+shot() { adb exec-out screencap -p > "$OUT/$1.png"; echo "shot $1"; }
+
+tap_text() {
+  for try in 1 2 3; do
+    adb shell uiautomator dump --compressed /sdcard/ui.xml >/dev/null 2>&1
+    adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1
+    xy=$(python3 - "$1" <<'EOF'
+import re, sys
+t = sys.argv[1]
+try: s = open('/tmp/ui.xml', encoding='utf-8').read()
+except Exception: sys.exit()
+for n in re.findall(r'<node [^>]*>', s):
+    if f'text="{t}"' in n:
+        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n)
+        x1, y1, x2, y2 = map(int, b.groups())
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+EOF
+)
+    if [ -n "$xy" ]; then adb shell input tap $xy; echo "tapped '$1' at $xy"; return 0; fi
+    sleep 2
+  done
+  echo "::warning::Could not find '$1' on screen"; RESULT=fail; return 1
+}
+
+alive() {
+  if adb shell pidof $PKG >/dev/null; then echo "app alive"; else echo "::error::App not running ($1)"; RESULT=fail; fi
+}
+
+adb shell wm size 1024x600
+adb shell wm density 160
+adb shell settings put global enable_freeform_support 1
+
+adb install -r -g GS1300-Home.apk || { echo "::error::Install failed"; exit 1; }
+adb shell appops set $PKG REQUEST_INSTALL_PACKAGES allow
+adb logcat -c
+
+adb shell am start -W -n $PKG/.MainActivity
+sleep 8
+shot 01_home
+alive "after start"
+
+# GPS: fake a moving fix (~100 km/h, velocity in knots)
+for i in 1 2 3 4 5; do adb emu geo fix 101.50$i 3.10$i 30 8 54 >/dev/null; sleep 1; done
+sleep 2
+shot 02_gps
+alive "after gps"
+
+tap_text "Apps" && sleep 3 && shot 03_apps_drawer
+tap_text "Check update" && sleep 8 && shot 04_check_update
+alive "after update check"
+tap_text "Close"; sleep 2
+
+tap_text "YouTube" && sleep 40 && shot 05_youtube_installer
+alive "after youtube tap"
+
+adb shell input keyevent KEYCODE_HOME; sleep 3
+shot 06_home_again
+
+adb logcat -d -b crash > "$OUT/crash.txt"
+adb logcat -d -s AndroidRuntime:E > "$OUT/runtime.txt"
+if grep -q "$PKG" "$OUT/crash.txt"; then echo "::error::Crash found"; cat "$OUT/crash.txt"; RESULT=fail; fi
+
+echo "RESULT=$RESULT"
+echo "$RESULT" > "$OUT/result.txt"
+[ "$RESULT" = ok ]
