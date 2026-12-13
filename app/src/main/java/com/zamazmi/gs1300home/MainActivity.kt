@@ -57,6 +57,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.max
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -494,16 +495,38 @@ class MainActivity : Activity(), LocationListener {
         }
         if (t == Tile.SPEEDO) buildSpeedo(card, big) else buildApp(card, t, big)
 
-        val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(e: MotionEvent): Boolean = true
-            override fun onSingleTapConfirmed(e: MotionEvent): Boolean { openTile(t); return true }
-            override fun onDoubleTap(e: MotionEvent): Boolean {
-                if (t == Tile.WAZE && order[0] == Tile.WAZE) openDashboard() else makeBig(t)
-                return true
+        // Tap = open, double tap (2 taps within 0.5 s) = Waze dashboard / move tile to the big box
+        var downX = 0f; var downY = 0f
+        card.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downX = ev.x; downY = ev.y }
+                MotionEvent.ACTION_UP -> {
+                    if (abs(ev.x - downX) < px(30f) && abs(ev.y - downY) < px(30f)) onTileTap(t)
+                }
             }
-        })
-        card.setOnTouchListener { _, ev -> detector.onTouchEvent(ev) }
+            true
+        }
         return card
+    }
+
+    private var lastTapTile: Tile? = null
+    private var lastTapAt = 0L
+    private var pendingSingle: Runnable? = null
+
+    private fun onTileTap(t: Tile) {
+        val now = SystemClock.elapsedRealtime()
+        if (lastTapTile == t && now - lastTapAt < 500) {
+            pendingSingle?.let { handler.removeCallbacks(it) }
+            pendingSingle = null; lastTapTile = null
+            if (t == Tile.WAZE && order[0] == Tile.WAZE) { toast("Opening dashboard..."); openDashboard() }
+            else makeBig(t)
+            return
+        }
+        lastTapTile = t; lastTapAt = now
+        pendingSingle?.let { handler.removeCallbacks(it) }
+        val r = Runnable { pendingSingle = null; lastTapTile = null; openTile(t) }
+        pendingSingle = r
+        handler.postDelayed(r, 500)
     }
 
     private fun buildApp(card: LinearLayout, t: Tile, big: Boolean) {
@@ -719,7 +742,10 @@ class MainActivity : Activity(), LocationListener {
         }
         dashboardOpenedAt = SystemClock.elapsedRealtime()
         safeStart(launch)
-        handler.postDelayed({ DashboardOverlay.show(this) }, 400)
+        handler.postDelayed({
+            DashboardOverlay.show(this)
+            if (!DashboardOverlay.isShowing) toast("Panel blocked: " + (DashboardOverlay.lastError ?: "unknown"))
+        }, 400)
     }
 
     private fun openWazeFramed() {

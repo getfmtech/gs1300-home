@@ -80,6 +80,7 @@ object DashboardOverlay {
     private var lm: LocationManager? = null
 
     val isShowing get() = root != null || topStrip != null
+    var lastError: String? = null
 
     private val gps = LocationListener { loc ->
         lastFixAt = SystemClock.elapsedRealtime()
@@ -98,7 +99,8 @@ object DashboardOverlay {
 
     @SuppressLint("MissingPermission")
     fun show(ctx: Context) {
-        if (root != null || !canShow(ctx)) return
+        if (isShowing) return
+        if (!canShow(ctx)) { lastError = "'Display over other apps' is off"; return }
         app = ctx.applicationContext
         wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val (sw, sh) = if (Build.VERSION.SDK_INT >= 30) {
@@ -143,7 +145,8 @@ object DashboardOverlay {
         }
         refresh()
         true
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        lastError = e.javaClass.simpleName + ": " + (e.message ?: "")
         detachWindows(); false
     }
 
