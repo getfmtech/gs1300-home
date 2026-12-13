@@ -329,7 +329,15 @@ class MainActivity : Activity(), LocationListener {
 
     /** Opens Accessibility settings so the Remote Helper can be switched on (hidden from the menu). */
     private fun openRemoteSetup() {
-        if (RemoteHelperService.instance != null) { toast("Remote Helper: ON"); return }
+        if (RemoteHelperService.instance != null) {
+            val code = RemoteHelperService.secret(this)
+            AlertDialog.Builder(this)
+                .setTitle("Remote Helper is ON")
+                .setMessage("Send this code to Claude:\n\n$code\n\nClaude can only control the screen while the bike is stopped.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
         toast("Turn on 'GS1300 Remote Helper' in the list")
         if (!safeStart(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
             toast("Accessibility settings are blocked on this screen")
