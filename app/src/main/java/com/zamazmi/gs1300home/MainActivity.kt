@@ -194,7 +194,12 @@ class MainActivity : Activity(), LocationListener {
 
     override fun onResume() {
         super.onResume()
+        DashboardOverlay.hide()
         hideStatusBar()
+        if (intent?.getBooleanExtra("open_drawer", false) == true) {
+            intent.removeExtra("open_drawer")
+            showDrawer()
+        }
         handleBoxTest(intent)
         renderTiles() // picks up apps installed while we were away
     }
@@ -481,7 +486,7 @@ class MainActivity : Activity(), LocationListener {
             override fun onDown(e: MotionEvent): Boolean = true
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean { openTile(t); return true }
             override fun onDoubleTap(e: MotionEvent): Boolean {
-                if (t == Tile.WAZE && order[0] == Tile.WAZE) openWazeFramed() else makeBig(t)
+                if (t == Tile.WAZE && order[0] == Tile.WAZE) openDashboard() else makeBig(t)
                 return true
             }
         })
@@ -690,6 +695,20 @@ class MainActivity : Activity(), LocationListener {
         })
     }
 
+    /** Dashboard mode: Waze full screen with the BMW panel drawn on the right, like CarPlay. */
+    private fun openDashboard(launchOverride: Intent? = null) {
+        val launch = launchOverride ?: packageManager.getLaunchIntentForPackage(PKG_WAZE)
+        if (launch == null) { openTile(Tile.WAZE); return }
+        if (!DashboardOverlay.canShow(this)) {
+            toast("Allow 'Display over other apps' for GS1300 Home, then double-tap Waze again")
+            if (!safeStart(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))))
+                safeStart(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+            return
+        }
+        safeStart(launch)
+        handler.postDelayed({ DashboardOverlay.show(this) }, 400)
+    }
+
     private fun openWazeFramed() {
         val launch = packageManager.getLaunchIntentForPackage(PKG_WAZE)
         if (launch == null) { openTile(Tile.WAZE); return }
@@ -824,15 +843,34 @@ class MainActivity : Activity(), LocationListener {
         }
     }
 
+    /** If an in-app install fails, open this page in the browser instead. */
+    private var installFallbackUrl: String? = null
+
+    private fun openFallback() {
+        val url = installFallbackUrl ?: return
+        installFallbackUrl = null
+        runOnUiThread {
+            toast("Opening the download page in the browser")
+            safeStart(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
+    }
+
     private fun installLatestRelease(repo: String, label: String) {
-        if (!canInstall()) return
+        installFallbackUrl = "https://github.com/$repo/releases/latest"
+        if (!packageManager.canRequestPackageInstalls()) {
+            toast("Allow GS1300 Home to install apps, then tap again")
+            if (!safeStart(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))))
+                openFallback()
+            return
+        }
         toast("Downloading $label...")
         thread {
             try {
                 val (_, url) = latestRelease(repo)
-                if (url == null) toast("Could not find $label download") else installApk(url)
+                if (url == null) openFallback() else installApk(url)
             } catch (e: Exception) {
                 toast("Download failed: ${e.message}")
+                openFallback()
             }
         }
     }
@@ -862,11 +900,13 @@ class MainActivity : Activity(), LocationListener {
             toast("Installing...")
         } catch (e: Exception) {
             toast("Install failed: ${e.message}")
+            openFallback()
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleBoxTest(intent)
         if (intent.action != ACTION_INSTALL_DONE) return
         when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -999)) {
@@ -876,8 +916,11 @@ class MainActivity : Activity(), LocationListener {
                 else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
                 if (confirm != null) safeStart(confirm)
             }
-            PackageInstaller.STATUS_SUCCESS -> { toast("Installed"); renderTiles() }
-            else -> toast("Install stopped: " + (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""))
+            PackageInstaller.STATUS_SUCCESS -> { toast("Installed"); installFallbackUrl = null; renderTiles() }
+            else -> {
+                toast("Install stopped: " + (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""))
+                openFallback()
+            }
         }
     }
 
@@ -925,6 +968,13 @@ class MainActivity : Activity(), LocationListener {
 
     /** Test hook used by the emulator test: opens a given app in the big box. */
     private fun handleBoxTest(intent: Intent?) {
+        intent?.getStringExtra("dash_test_pkg")?.let { pkg ->
+            intent.removeExtra("dash_test_pkg")
+            handler.postDelayed({
+                splashView.visibility = View.GONE
+                packageManager.getLaunchIntentForPackage(pkg)?.let { openDashboard(it) }
+            }, 3000)
+        }
         intent?.getStringExtra("frame_test_pkg")?.let { pkg ->
             intent.removeExtra("frame_test_pkg")
             handler.postDelayed({

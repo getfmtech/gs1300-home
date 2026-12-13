@@ -121,6 +121,15 @@ shot 13_frame_after_fullscreen
 adb shell dumpsys activity activities | grep -E "Task\{" | head -6 > "$OUT/tasks_after_frame.txt"
 cat "$OUT/tasks_after_frame.txt"
 
+# Dashboard mode (double-tap big Waze box): app full screen + BMW panel on the right
+adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
+adb shell input keyevent KEYCODE_HOME; sleep 3
+adb shell am start -n $PKG/.MainActivity --es dash_test_pkg com.google.android.deskclock
+sleep 14
+shot 20_dashboard
+adb shell input keyevent KEYCODE_HOME; sleep 4
+shot 21_dashboard_home
+
 adb logcat -d -b crash > "$OUT/crash.txt"
 adb logcat -d -s AndroidRuntime:E > "$OUT/runtime.txt"
 if grep -q "$PKG" "$OUT/crash.txt"; then echo "::error::Crash found"; cat "$OUT/crash.txt"; RESULT=fail; fi
