@@ -986,6 +986,10 @@ class MainActivity : Activity(), LocationListener {
             handler.postDelayed({
                 splashView.visibility = View.GONE
                 packageManager.getLaunchIntentForPackage(pkg)?.let { openDashboard(it) }
+                if (intent.getBooleanExtra("dash_toggle_test", false)) {
+                    handler.postDelayed({ DashboardOverlay.toggleMode() }, 8000)   // -> full mode
+                    handler.postDelayed({ DashboardOverlay.toggleMode() }, 16000)  // -> back to small
+                }
             }, 3000)
         }
         intent?.getStringExtra("frame_test_pkg")?.let { pkg ->

@@ -124,12 +124,12 @@ cat "$OUT/tasks_after_frame.txt"
 # Dashboard mode (double-tap big Waze box): app full screen + BMW panel on the right
 adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
 adb shell input keyevent KEYCODE_HOME; sleep 3
-adb shell am start -n $PKG/.MainActivity --es dash_test_pkg com.google.android.contacts
-sleep 14
+adb shell am start -n $PKG/.MainActivity --es dash_test_pkg com.google.android.contacts --ez dash_toggle_test true
+sleep 10
 shot 20_dashboard
-adb shell input tap 760 40; sleep 0.15; adb shell input tap 760 40; sleep 4
+sleep 8
 shot 22_fullmode
-adb shell input tap 512 585; sleep 0.15; adb shell input tap 512 585; sleep 4
+sleep 8
 shot 23_back_to_small
 adb shell input keyevent KEYCODE_HOME; sleep 4
 shot 21_dashboard_home

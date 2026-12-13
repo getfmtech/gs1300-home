@@ -244,7 +244,6 @@ object DashboardOverlay {
             addView(View(app), lp(0, 1, 1f))
             clock = text("", 17f, MUTED)
             addView(clock)
-            setOnClickListener { goHome() }
         }
         col.addView(header, lp(MATCH, px(30f)))
 
