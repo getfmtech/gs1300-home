@@ -319,6 +319,21 @@ class MainActivity : Activity(), LocationListener {
             setOnClickListener { onTap() }
         }
 
+    /** Opens Developer options directly (the screen maker hides it from the Settings menu). */
+    private fun openDeveloperOptions() {
+        val on = try {
+            Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
+        } catch (_: Exception) { false }
+        toast(if (on) "Developer options: ON" else "Developer options: OFF - turn on 'Use developer options' at the top")
+        val tries = listOf(
+            Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS),
+            Intent().setClassName("com.android.settings", "com.android.settings.Settings\$DevelopmentSettingsDashboardActivity"),
+            Intent().setClassName("com.android.settings", "com.android.settings.DevelopmentSettings")
+        )
+        for (i in tries) if (safeStart(i)) return
+        toast("Developer options is blocked on this screen")
+    }
+
     private fun showDrawer() {
         drawer.removeAllViews()
         val col = LinearLayout(this).apply {
@@ -329,7 +344,9 @@ class MainActivity : Activity(), LocationListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(text("All apps", 26f, TEXT, true), lp(0, WRAP, 1f))
-            addView(headerButton(R.drawable.ic_grid, "Check update") { checkForUpdate() })
+            addView(headerButton(R.drawable.ic_gear, "Developer") { openDeveloperOptions() })
+            addView(headerButton(R.drawable.ic_grid, "Check update") { checkForUpdate() },
+                lp(WRAP, WRAP).apply { leftMargin = px(12f) })
             addView(headerButton(R.drawable.ic_gear, "Settings") { hideDrawer(); safeStart(Intent(Settings.ACTION_SETTINGS)) },
                 lp(WRAP, WRAP).apply { leftMargin = px(12f) })
             addView(headerButton(R.drawable.ic_home, "Close") { hideDrawer() }, lp(WRAP, WRAP).apply { leftMargin = px(12f) })
