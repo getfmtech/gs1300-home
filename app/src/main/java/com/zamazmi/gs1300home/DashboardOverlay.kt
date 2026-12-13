@@ -63,7 +63,7 @@ object DashboardOverlay {
 
     private lateinit var clock: TextView
     private lateinit var speed: TextView
-    private lateinit var top: TextView
+    private lateinit var topView: TextView
     private lateinit var cardoSub: TextView
     private lateinit var netIcon: ImageView
     private lateinit var btIcon: ImageView
@@ -217,7 +217,7 @@ object DashboardOverlay {
         // Speed
         val sp = card()
         speed = text("0", 64f, TEXT, true)
-        top = text("", 12f, MUTED)
+        topView = text("", 12f, MUTED)
         val words = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
             addView(LinearLayout(app).apply {
@@ -225,7 +225,7 @@ object DashboardOverlay {
                 addView(speed)
                 addView(text("km/h", 16f, MUTED), lp(WRAP, WRAP).apply { leftMargin = px(6f); bottomMargin = px(8f) })
             })
-            addView(top, lp(WRAP, WRAP).apply { topMargin = px(2f) })
+            addView(topView, lp(WRAP, WRAP).apply { topMargin = px(2f) })
         }
         sp.addView(words, lp(0, WRAP, 1f))
         sp.addView(icon(R.drawable.ic_gauge, GREEN, 34f))
@@ -315,7 +315,7 @@ object DashboardOverlay {
         speed.text = if (fresh) kmh.toString() else "--"
         val p = app.getSharedPreferences("gs1300", Context.MODE_PRIVATE)
         val key = "top_" + SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-        top.text = "Top speed today: ${p.getInt(key, 0)} km/h"
+        topView.text = "Top speed today: ${p.getInt(key, 0)} km/h"
         gpsIcon.imageTintList = ColorStateList.valueOf(if (fresh) GREEN else AMBER)
 
         val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
