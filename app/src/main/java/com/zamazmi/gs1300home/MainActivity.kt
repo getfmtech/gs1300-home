@@ -105,6 +105,7 @@ class MainActivity : Activity(), LocationListener {
     private lateinit var splashView: View
     private var framedIntent: Intent? = null
     private var frameOpenedAt = 0L
+    private var dashboardOpenedAt = 0L
     private val order = mutableListOf(Tile.WAZE, Tile.SPEEDO, Tile.CARDO, Tile.YOUTUBE)
 
     // Live views, rebuilt each time the tiles are drawn
@@ -194,7 +195,8 @@ class MainActivity : Activity(), LocationListener {
 
     override fun onResume() {
         super.onResume()
-        DashboardOverlay.hide()
+        // Home screen came back to the front: remove the panel (but not in the moment it was opened)
+        if (SystemClock.elapsedRealtime() - dashboardOpenedAt > 2500) DashboardOverlay.hide()
         hideStatusBar()
         if (intent?.getBooleanExtra("open_drawer", false) == true) {
             intent.removeExtra("open_drawer")
@@ -324,6 +326,14 @@ class MainActivity : Activity(), LocationListener {
             setOnClickListener { onTap() }
         }
 
+    /** Opens Accessibility settings so the Remote Helper can be switched on (hidden from the menu). */
+    private fun openRemoteSetup() {
+        if (RemoteHelperService.instance != null) { toast("Remote Helper: ON"); return }
+        toast("Turn on 'GS1300 Remote Helper' in the list")
+        if (!safeStart(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
+            toast("Accessibility settings are blocked on this screen")
+    }
+
     /** Opens Developer options directly (the screen maker hides it from the Settings menu). */
     private fun openDeveloperOptions() {
         val on = try {
@@ -349,7 +359,9 @@ class MainActivity : Activity(), LocationListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(text("All apps", 26f, TEXT, true), lp(0, WRAP, 1f))
-            addView(headerButton(R.drawable.ic_gear, "Developer") { openDeveloperOptions() })
+            addView(headerButton(R.drawable.ic_gear, "Remote") { openRemoteSetup() })
+            addView(headerButton(R.drawable.ic_gear, "Developer") { openDeveloperOptions() },
+                lp(WRAP, WRAP).apply { leftMargin = px(12f) })
             addView(headerButton(R.drawable.ic_grid, "Check update") { checkForUpdate() },
                 lp(WRAP, WRAP).apply { leftMargin = px(12f) })
             addView(headerButton(R.drawable.ic_gear, "Settings") { hideDrawer(); safeStart(Intent(Settings.ACTION_SETTINGS)) },
@@ -705,6 +717,7 @@ class MainActivity : Activity(), LocationListener {
                 safeStart(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
             return
         }
+        dashboardOpenedAt = SystemClock.elapsedRealtime()
         safeStart(launch)
         handler.postDelayed({ DashboardOverlay.show(this) }, 400)
     }

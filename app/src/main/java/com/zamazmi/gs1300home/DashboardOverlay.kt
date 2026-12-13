@@ -23,10 +23,13 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.TypedValue
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -54,6 +57,10 @@ object DashboardOverlay {
     private const val RED = 0xFFE5484D.toInt()
 
     private var root: View? = null
+    private var topStrip: View? = null
+    private var bottomStrip: View? = null
+    /** false = small (Waze left + BMW panel right), true = full (Waze full + thin frame) */
+    private var fullMode = false
     private var wm: WindowManager? = null
     private var scale = 1f
     private lateinit var app: Context
@@ -72,7 +79,7 @@ object DashboardOverlay {
     private var kmh = 0
     private var lm: LocationManager? = null
 
-    val isShowing get() = root != null
+    val isShowing get() = root != null || topStrip != null
 
     private val gps = LocationListener { loc ->
         lastFixAt = SystemClock.elapsedRealtime()
@@ -104,30 +111,62 @@ object DashboardOverlay {
         fontRegular = try { app.resources.getFont(R.font.inter_regular) } catch (_: Exception) { Typeface.DEFAULT }
         fontBold = try { app.resources.getFont(R.font.inter_bold) } catch (_: Exception) { Typeface.DEFAULT_BOLD }
 
-        val view = buildPanel()
-        val lp = WindowManager.LayoutParams(
-            px(356f), WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.OPAQUE
-        ).apply { gravity = Gravity.TOP or Gravity.END }
-        try {
-            wm!!.addView(view, lp)
-            root = view
-        } catch (_: Exception) {
-            return
-        }
+        if (!attachWindows()) return
         lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         try { lm?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 500L, 0f, gps, Looper.getMainLooper()) } catch (_: Exception) {}
         handler.post(ticker)
     }
 
     fun hide() {
-        val v = root ?: return
-        root = null
+        if (!isShowing) return
+        detachWindows()
         handler.removeCallbacks(ticker)
         try { lm?.removeUpdates(gps) } catch (_: Exception) {}
-        try { wm?.removeView(v) } catch (_: Exception) {}
+    }
+
+    private fun overlayParams(w: Int, h: Int, gravity: Int) = WindowManager.LayoutParams(
+        w, h, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.OPAQUE
+    ).apply { this.gravity = gravity }
+
+    private fun attachWindows(): Boolean = try {
+        if (fullMode) {
+            val t = withDoubleTap(buildTopStrip()); val b = withDoubleTap(buildBottomStrip())
+            wm!!.addView(t, overlayParams(WindowManager.LayoutParams.MATCH_PARENT, px(40f), Gravity.TOP or Gravity.START))
+            wm!!.addView(b, overlayParams(WindowManager.LayoutParams.MATCH_PARENT, px(30f), Gravity.BOTTOM or Gravity.START))
+            topStrip = t; bottomStrip = b
+        } else {
+            val v = withDoubleTap(buildPanel())
+            wm!!.addView(v, overlayParams(px(356f), WindowManager.LayoutParams.MATCH_PARENT, Gravity.TOP or Gravity.END))
+            root = v
+        }
+        refresh()
+        true
+    } catch (_: Exception) {
+        detachWindows(); false
+    }
+
+    private fun detachWindows() {
+        for (v in listOf(root, topStrip, bottomStrip)) if (v != null) try { wm?.removeView(v) } catch (_: Exception) {}
+        root = null; topStrip = null; bottomStrip = null
+    }
+
+    /** Double-tap anywhere on the panel / frame switches between small and full mode. */
+    fun toggleMode() {
+        detachWindows()
+        fullMode = !fullMode
+        attachWindows()
+    }
+
+    private fun withDoubleTap(content: View): View {
+        val detector = GestureDetector(app, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDoubleTap(e: MotionEvent): Boolean { handler.post { toggleMode() }; return true }
+        })
+        return object : FrameLayout(app) {
+            override fun onInterceptTouchEvent(ev: MotionEvent): Boolean { detector.onTouchEvent(ev); return false }
+            override fun onTouchEvent(ev: MotionEvent): Boolean { detector.onTouchEvent(ev); return true }
+        }.apply { addView(content, FrameLayout.LayoutParams(MATCH, MATCH)) }
     }
 
     // ------------------------------------------------------------ views
@@ -272,26 +311,37 @@ object DashboardOverlay {
         col.addView(yt, lp(MATCH, 0, 1.2f).apply { topMargin = px(10f) })
 
         // Status + buttons row
-        val row = LinearLayout(app)
-        netIcon = icon(R.drawable.ic_wifi, MUTED, 18f)
-        btIcon = icon(R.drawable.ic_bt, MUTED, 18f)
-        gpsIcon = icon(R.drawable.ic_pin, MUTED, 18f)
+        col.addView(buttonsRow(18f, 6f), lp(MATCH, px(34f)).apply { topMargin = px(10f) })
+
+        // Powered by + plate
+        col.addView(footer(), lp(MATCH, WRAP).apply { topMargin = px(10f) })
+        return col
+    }
+
+    private fun buttonsRow(iconSize: Float, gap: Float, fixedWidth: Float = 0f): LinearLayout {
+        val row = LinearLayout(app).apply { gravity = Gravity.CENTER_VERTICAL }
+        netIcon = icon(R.drawable.ic_wifi, MUTED, iconSize)
+        btIcon = icon(R.drawable.ic_bt, MUTED, iconSize)
+        gpsIcon = icon(R.drawable.ic_pin, MUTED, iconSize)
         val items = listOf<Pair<ImageView, () -> Unit>>(
             netIcon to { open(Settings.ACTION_WIFI_SETTINGS) },
             btIcon to { open(Settings.ACTION_BLUETOOTH_SETTINGS) },
             gpsIcon to { open(Settings.ACTION_LOCATION_SOURCE_SETTINGS) },
-            icon(R.drawable.ic_grid, TEXT, 18f) to { goHome(openDrawer = true) },
-            icon(R.drawable.ic_gear, TEXT, 18f) to { open(Settings.ACTION_SETTINGS) })
+            icon(R.drawable.ic_grid, TEXT, iconSize) to { goHome(openDrawer = true) },
+            icon(R.drawable.ic_gear, TEXT, iconSize) to { open(Settings.ACTION_SETTINGS) })
         for ((i, pair) in items.withIndex()) {
-            row.addView(LinearLayout(app).apply {
-                background = rounded(PILL, 10f, PILL_LINE, 1f); gravity = Gravity.CENTER
+            val b = LinearLayout(app).apply {
+                background = rounded(PILL, 8f, PILL_LINE, 1f); gravity = Gravity.CENTER
                 addView(pair.first)
                 setOnClickListener { pair.second() }
-            }, lp(0, px(34f), 1f).apply { if (i > 0) leftMargin = px(6f) })
+            }
+            val p = if (fixedWidth > 0) lp(px(fixedWidth), MATCH) else lp(0, MATCH, 1f)
+            row.addView(b, p.apply { if (i > 0) leftMargin = px(gap) })
         }
-        col.addView(row, lp(MATCH, px(34f)).apply { topMargin = px(10f) })
+        return row
+    }
 
-        // Powered by + plate
+    private fun footer(): LinearLayout {
         val foot = LinearLayout(app).apply { gravity = Gravity.CENTER_VERTICAL }
         foot.addView(text("Powered by ", 12.5f, 0xFF7D8794.toInt()).apply { letterSpacing = 0.06f })
         foot.addView(text("getfmtech", 12.5f, 0xFFC9D1DA.toInt(), true).apply { letterSpacing = 0.06f })
@@ -301,21 +351,62 @@ object DashboardOverlay {
             background = rounded(Color.BLACK, 5f, 0xFFC9D1DA.toInt(), 1.5f)
             setPadding(px(10f), 0, px(10f), 0)
         }, lp(WRAP, px(24f)))
-        col.addView(foot, lp(MATCH, WRAP).apply { topMargin = px(10f) })
-        return col
+        return foot
+    }
+
+    /** Full mode, top: BMW roundel, BMW MOTORRAD, M logo, 5 small buttons. */
+    private fun buildTopStrip(): View = LinearLayout(app).apply {
+        setBackgroundColor(BG)
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(px(12f), px(4f), px(12f), px(4f))
+        addView(ImageView(app).apply { setImageResource(R.drawable.logo_bmw) }, lp(px(28f), px(28f)))
+        addView(text("BMW MOTORRAD", 17f, TEXT, true).apply { letterSpacing = 0.05f },
+            lp(WRAP, WRAP).apply { leftMargin = px(10f) })
+        addView(View(app).apply { setBackgroundColor(0xFF2E3642.toInt()) }, lp(px(1f), px(24f)).apply { leftMargin = px(12f) })
+        addView(ImageView(app).apply {
+            setImageResource(R.drawable.logo_m); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER
+        }, lp(WRAP, px(22f)).apply { leftMargin = px(12f) })
+        addView(View(app), lp(0, 1, 1f))
+        addView(buttonsRow(15f, 6f, fixedWidth = 40f), lp(WRAP, px(28f)))
+    }
+
+    /** Full mode, bottom: M stripes, Powered by getfmtech, plate. */
+    private fun buildBottomStrip(): View = FrameLayout(app).apply {
+        setBackgroundColor(BG)
+        addView(StripesView(app, px(4f).toFloat()), FrameLayout.LayoutParams(px(150f), MATCH, Gravity.START).apply { leftMargin = px(6f) })
+        addView(LinearLayout(app).apply {
+            gravity = Gravity.CENTER
+            addView(text("Powered by ", 13f, 0xFF7D8794.toInt()).apply { letterSpacing = 0.07f })
+            addView(text("getfmtech", 13f, 0xFFC9D1DA.toInt(), true).apply { letterSpacing = 0.07f })
+        }, FrameLayout.LayoutParams(MATCH, MATCH))
+        addView(text(MainActivity.PLATE, 13f, Color.WHITE, true).apply {
+            letterSpacing = 0.15f; gravity = Gravity.CENTER
+            background = rounded(Color.BLACK, 5f, 0xFFC9D1DA.toInt(), 1.5f)
+            setPadding(px(9f), 0, px(9f), 0)
+        }, FrameLayout.LayoutParams(WRAP, px(22f), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = px(12f) })
     }
 
     // ------------------------------------------------------------ live values
 
     @SuppressLint("MissingPermission")
     private fun refresh() {
-        if (root == null) return
+        if (!isShowing) return
+        if (root != null) refreshPanel()
+        refreshStatus()
+    }
+
+    private fun refreshPanel() {
         clock.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         val fresh = lastFixAt > 0 && SystemClock.elapsedRealtime() - lastFixAt < 5000
         speed.text = if (fresh) kmh.toString() else "--"
         val p = app.getSharedPreferences("gs1300", Context.MODE_PRIVATE)
         val key = "top_" + SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
         topView.text = "Top speed today: ${p.getInt(key, 0)} km/h"
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun refreshStatus() {
+        val fresh = lastFixAt > 0 && SystemClock.elapsedRealtime() - lastFixAt < 5000
         gpsIcon.imageTintList = ColorStateList.valueOf(if (fresh) GREEN else AMBER)
 
         val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -330,6 +421,7 @@ object DashboardOverlay {
             btOn && (adapter?.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothProfile.STATE_CONNECTED ||
                 adapter?.getProfileConnectionState(BluetoothProfile.HEADSET) == BluetoothProfile.STATE_CONNECTED)
         } catch (_: Exception) { false }
+        if (root == null) return
         cardoSub.text = when {
             !btOn -> "Bluetooth is off"
             connected -> "Connected"
